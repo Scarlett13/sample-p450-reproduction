@@ -2,26 +2,25 @@
 
 This module fits models and nothing else: no metrics, no pooling, no folds.
 
-Kernel (spec 2.3): DotProduct(sigma_0=1) + WhiteKernel(noise_level=1), from the
-authors' sim.py. As in the reference (ref: tools.py L394, L421), scikit-learn
-re-estimates the two kernel parameters by marginal likelihood on every fit,
-always starting from (1, 1) (decided with the user). Nothing is searched over:
-no grid, no cross-validated selection, no random restarts
-(n_restarts_optimizer=0), so no random number generator is involved and
-refitting the same rows gives a bit-identical model. The fitted sigma_0 and
-noise_level are logged (DEBUG) on every GP fit and can be read back with
-fitted_kernel_params for reporting (spec 2.3).
+Kernel (spec 2.3): DotProduct(sigma_0=1) + WhiteKernel(noise_level=1), from
+sim.py. These are starting values. On every fit scikit-learn's default
+optimiser fits sigma_0 and noise_level by maximising the log marginal
+likelihood of the training data passed in, as the reference does (ref:
+tools.py L394, L421). That is part of fitting the model, not tuning: it sees
+only that training data, never a test fold and never a hidden measurement.
+"Hyperparameters fixed a priori" (spec 2.6) means we never search over
+settings and never select them by held-out performance: no grid search, no
+cross-validated selection. There are no random restarts, so refitting the
+same rows is bit-identical. Fitted values are logged (DEBUG) on every GP fit
+and readable with fitted_kernel_params (spec 2.3).
 
-The three fallbacks of spec 2.3 are named in Fallback:
-- NO_ACTIVE_YET: no active sequence revealed, so the regressor cannot be
-  fitted. fit_round returns no models; the loop selects at random.
-- ALL_ACTIVE: every revealed sequence is active. GaussianProcessClassifier
-  cannot fit one class, so AllActiveClassifier gives p = 1.0 everywhere
+Spec 2.3's fallbacks are named in Fallback:
+- NO_ACTIVE_YET: no active revealed, so no regressor; the loop picks at random.
+- ALL_ACTIVE: one class only, so AllActiveClassifier gives p = 1.0
   (ref: tools.py L400-401).
-- EMPTY_POSITIVE_SET: UCB-positive kept no candidate. Named here so that one
-  log holds all three, but fired by acquisition.py, not by this module.
-An all-inactive classifier fit raises NoActiveError instead of inventing a
-probability (decided with the user); in the loop NO_ACTIVE_YET fires first.
+- EMPTY_POSITIVE_SET: UCB-positive kept no candidate. Named here so one log
+  holds all three, but fired by acquisition.py.
+An all-inactive classifier fit raises NoActiveError (see _fit_binary).
 """
 
 from __future__ import annotations
@@ -37,6 +36,7 @@ from sklearn.linear_model import LogisticRegression, Ridge
 
 logger = logging.getLogger(__name__)
 
+# Starting values for the optimiser (spec 2.3), not frozen values.
 KERNEL_SIGMA_0 = 1.0
 KERNEL_NOISE_LEVEL = 1.0
 
@@ -101,7 +101,7 @@ class RoundModels:
 
 
 def make_kernel() -> Kernel:
-    """A fresh DotProduct(1) + WhiteKernel(1) kernel (spec 2.3)."""
+    """A fresh DotProduct(1) + WhiteKernel(1) kernel: the optimiser's start (spec 2.3)."""
     return DotProduct(sigma_0=KERNEL_SIGMA_0) + WhiteKernel(noise_level=KERNEL_NOISE_LEVEL)
 
 
@@ -130,6 +130,9 @@ def _fit_binary(model, features: np.ndarray, labels: np.ndarray):
     """Fit model on 0/1 labels, applying the ALL_ACTIVE fallback."""
     labels = _binary_labels(labels)
     if not labels.any():
+        # Unreachable in the simulation loop: fit_round records NO_ACTIVE_YET
+        # and returns before any classifier is fitted (fallback 1 fires
+        # first). This raise exists to catch a bug, not to handle a real case.
         raise NoActiveError(
             "every label is inactive; this is fallback NO_ACTIVE_YET, not a classifier fit"
         )
