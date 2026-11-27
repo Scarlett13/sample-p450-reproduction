@@ -15,6 +15,8 @@ import pytest
 from dataset import (
     ALIGNMENT_FILE,
     FUNCTION_FILE,
+    TARGET_PAPER,
+    TARGET_SOFT,
     THERMO_FILE,
     DataIntegrityError,
     StudySet,
@@ -58,12 +60,32 @@ def test_t50_range(study: StudySet) -> None:
     assert math.isclose(measured.mean(), 50.3, abs_tol=0.05)
 
 
+def test_target_constants_are_fixed() -> None:
+    assert TARGET_PAPER == 61.88
+    assert TARGET_SOFT == 58.80
+
+
 def test_targets(study: StudySet) -> None:
     measured = study.t50[study.active]
-    paper_target = measured.min() + 0.9 * (measured.max() - measured.min())
-    assert math.isclose(paper_target, 61.88, abs_tol=0.005)
-    assert int((measured >= paper_target).sum()) == 3
-    assert int((measured >= 58.8).sum()) == 10
+    assert int((measured >= 61.88).sum()) == 3
+    assert int((measured >= 58.80).sum()) == 10
+
+
+def test_paper_target_matches_its_formula(study: StudySet) -> None:
+    measured = study.t50[study.active]
+    formula = measured.min() + 0.9 * (measured.max() - measured.min())
+    assert math.isclose(formula, TARGET_PAPER, abs_tol=0.005)
+
+
+def test_soft_target_is_rounded_up_95th_percentile(study: StudySet) -> None:
+    """Guards the docstring claim: linear percentile 58.71, same 10 sequences."""
+    measured = study.t50[study.active]
+    linear = float(np.percentile(measured, 95))
+    assert math.isclose(linear, 58.71, abs_tol=0.005)
+    assert float(measured[measured >= linear].min()) == TARGET_SOFT
+    between = (measured > linear) & (measured < TARGET_SOFT)
+    assert not between.any(), "a measured T50 lies between 58.71 and 58.80"
+    assert np.array_equal(measured >= linear, measured >= TARGET_SOFT)
 
 
 def test_alignment_counts(study: StudySet) -> None:

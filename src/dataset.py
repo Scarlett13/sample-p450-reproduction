@@ -9,6 +9,14 @@ The rows are rebuilt the way the reference does it (ref: load_data.py L133-134):
 actives are the sequences with a measured T50, inactives are the sequences
 labelled 0 in the function file. Unlike the reference (load_data.py L142-144),
 rows are sorted by name, so that row order carries no label information.
+
+The two targets (spec 2.7) are fixed constants, compared with >=, and are never
+recomputed at runtime, so a numpy version change cannot move them silently.
+TARGET_PAPER = 61.88 is min + 0.9 * (max - min) of the measured T50s.
+TARGET_SOFT = 58.80 is the 95th percentile of the measured T50s rounded up to
+the nearest observed value. np.percentile with its default (linear) method
+gives 58.71; both thresholds select the identical 10 sequences, because no
+measured T50 falls between 58.71 and 58.80.
 """
 
 from __future__ import annotations
@@ -36,10 +44,10 @@ N_ONE_HOT_FEATURES = 746
 N_BLOCKS = 8
 N_PARENTS = 3
 COMBINATORIAL_SPACE = 6561
-PAPER_TARGET = 61.88
-N_MEET_PAPER_TARGET = 3
-SOFT_TARGET = 58.8  # fixed constant, compared with >= (decided by the user)
-N_MEET_SOFT_TARGET = 10
+TARGET_PAPER = 61.88  # min + 0.9 * (max - min)
+TARGET_SOFT = 58.80  # 95th percentile rounded up to an observed value
+N_MEET_TARGET_PAPER = 3
+N_MEET_TARGET_SOFT = 10
 
 
 class DataIntegrityError(AssertionError):
@@ -60,6 +68,7 @@ class StudySet:
     t50:     (518,) float array, np.nan where active is False
     polymorphic_positions: sorted alignment positions where the parents differ
     n_alignment_positions: number of positions in the block alignment
+    alignment: (position, block, residues of parents 1..3) per position
     The arrays are read-only.
     """
 
@@ -69,6 +78,7 @@ class StudySet:
     t50: np.ndarray
     polymorphic_positions: list[int]
     n_alignment_positions: int
+    alignment: tuple[tuple[int, int, tuple[str, ...]], ...]
 
 
 def _check(actual: object, expected: object, what: str) -> None:
@@ -161,10 +171,11 @@ def _check_labels(t50: np.ndarray, active: np.ndarray) -> None:
     _check_close(float(measured.max()), T50_MAX, 0.05, "maximum T50")
     _check_close(float(measured.mean()), T50_MEAN, 0.05, "mean T50")
 
-    paper_target = float(measured.min() + 0.9 * (measured.max() - measured.min()))
-    _check_close(paper_target, PAPER_TARGET, 0.005, "paper target min + 0.9 * range")
-    _check(int((measured >= paper_target).sum()), N_MEET_PAPER_TARGET, "sequences >= paper target")
-    _check(int((measured >= SOFT_TARGET).sum()), N_MEET_SOFT_TARGET, "sequences >= soft target")
+    # The targets are the fixed constants; the formula only confirms the comment.
+    formula = float(measured.min() + 0.9 * (measured.max() - measured.min()))
+    _check_close(formula, TARGET_PAPER, 0.005, "TARGET_PAPER against min + 0.9 * range")
+    _check(int((measured >= TARGET_PAPER).sum()), N_MEET_TARGET_PAPER, "sequences >= TARGET_PAPER")
+    _check(int((measured >= TARGET_SOFT).sum()), N_MEET_TARGET_SOFT, "sequences >= TARGET_SOFT")
 
 
 def load_study_set(data_dir: Path) -> StudySet:
@@ -200,4 +211,5 @@ def load_study_set(data_dir: Path) -> StudySet:
 
     for array in (blocks, active, t50):
         array.flags.writeable = False
-    return StudySet(names, blocks, active, t50, polymorphic, len(alignment_rows))
+    alignment = tuple((position, block, tuple(residues)) for position, block, residues in alignment_rows)
+    return StudySet(names, blocks, active, t50, polymorphic, len(alignment_rows), alignment)
