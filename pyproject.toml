@@ -1,0 +1,13 @@
+[project]
+name = "sample-bo"
+version = "0.1.0"
+description = "Bayesian optimization on a protein fitness landscape (course project)"
+requires-python = ">=3.11"
+dependencies = ["numpy", "scipy", "scikit-learn", "pandas", "matplotlib"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
