@@ -111,6 +111,16 @@ def test_models_never_fire_the_acquisition_fallback(data, n_active: int, n_inact
     assert Fallback.EMPTY_POSITIVE_SET not in _fallbacks_for(data, n_active, n_inactive)
 
 
+def test_without_classifier_all_active_is_not_logged(data) -> None:
+    features, active, t50 = data
+    rows = _rows(active, 5, 0)
+    log = FallbackLog()
+    models_fitted = fit_round(features[rows], active[rows], t50[rows], round_number=0, log=log, with_classifier=False)
+    assert models_fitted.classifier is None
+    assert models_fitted.regressor is not None
+    assert log.events == []
+
+
 def test_mixed_classes_fire_no_fallback(data) -> None:
     assert _fallbacks_for(data, n_active=5, n_inactive=5) == []
 

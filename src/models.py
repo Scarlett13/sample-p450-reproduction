@@ -185,18 +185,22 @@ def fit_round(
     revealed_t50: np.ndarray,
     round_number: int,
     log: FallbackLog,
+    *,
+    with_classifier: bool = True,
 ) -> RoundModels:
-    """Fit both GP models on one round's revealed data and log fallbacks.
+    """Fit the GP models on one round's revealed data and log fallbacks.
 
     Takes only revealed rows. Records NO_ACTIVE_YET or ALL_ACTIVE in log with
-    round_number when it fires (spec 2.3, 2.5).
+    round_number when it fires (spec 2.3, 2.5). with_classifier=False (plain
+    UCB, which ignores p) skips the classifier, so ALL_ACTIVE is never logged
+    for a model the strategy does not use.
     """
     revealed_active = _binary_labels(revealed_active).astype(bool)
     if not revealed_active.any():
         log.record(round_number, Fallback.NO_ACTIVE_YET)
         return RoundModels(classifier=None, regressor=None)
 
-    classifier = fit_classifier(revealed_features, revealed_active)
+    classifier = fit_classifier(revealed_features, revealed_active) if with_classifier else None
     if isinstance(classifier, AllActiveClassifier):
         log.record(round_number, Fallback.ALL_ACTIVE)
     regressor = fit_regressor(revealed_features[revealed_active], np.asarray(revealed_t50)[revealed_active])
