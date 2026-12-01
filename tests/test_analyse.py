@@ -11,17 +11,21 @@ import pytest
 
 from src import analyse
 from src.analyse import (
-    N_RESAMPLES,
+    AUC,
+    FINAL_BEST,
     T50_FLOOR,
+    TOO_FEW,
     area_under_curve,
     best_so_far_filled,
-    bootstrap_indices,
-    bootstrap_mean_band,
     experiments_to_target,
-    fallback_summary,
+    final_best_t50,
     holm,
+    mcnemar_comparisons,
     paired_comparisons,
     primary_curve,
+    reference_curve,
+    snap_zeros,
+    strategy_means,
     target_summary,
 )
 from src.dataset import T50_MIN, TARGET_PAPER, TARGET_SOFT
@@ -52,42 +56,7 @@ def test_targets_and_floor_are_the_fixed_constants() -> None:
     assert analyse.TARGETS == {"paper": TARGET_PAPER, "soft": TARGET_SOFT}
     assert TARGET_PAPER == 61.88 and TARGET_SOFT == 58.80
     assert T50_FLOOR == T50_MIN == 39.2
-    assert N_RESAMPLES == 10_000
-
-
-# --- bootstrap ----------------------------------------------------------------
-
-def test_bootstrap_band_is_reproducible_from_a_seed() -> None:
-    values = np.random.default_rng(5).normal(50, 3, size=(40, 6))
-    first = bootstrap_mean_band(values, seed=17)
-    second = bootstrap_mean_band(values, seed=17)
-    other = bootstrap_mean_band(values, seed=18)
-    for a, b in zip(first, second):
-        assert np.array_equal(a, b)
-    assert not np.array_equal(first.low, other.low)
-
-
-def test_bootstrap_indices_shape_and_range() -> None:
-    idx = bootstrap_indices(7, seed=1, n_resamples=50)
-    assert idx.shape == (50, 7)
-    assert idx.min() >= 0 and idx.max() <= 6
-
-
-def test_band_equals_direct_resampling_with_the_same_index_matrix() -> None:
-    """The fast counts-matrix route gives the same resampled means as indexing."""
-    values = np.random.default_rng(6).normal(size=(25, 4))
-    band = bootstrap_mean_band(values, seed=3, n_resamples=500)
-    idx = bootstrap_indices(25, seed=3, n_resamples=500)
-    direct = values[idx].mean(axis=1)  # (500, 4)
-    assert np.allclose(band.low, np.percentile(direct, 2.5, axis=0))
-    assert np.allclose(band.high, np.percentile(direct, 97.5, axis=0))
-    assert np.allclose(band.mean, values.mean(axis=0))
-
-
-def test_band_brackets_the_mean() -> None:
-    values = np.random.default_rng(7).normal(size=(30, 5))
-    band = bootstrap_mean_band(values, seed=0, n_resamples=1000)
-    assert np.all(band.low <= band.mean) and np.all(band.mean <= band.high)
+    assert analyse.ALPHA == 0.05
 
 
 # --- primary outcome ----------------------------------------------------------
@@ -102,7 +71,30 @@ def test_primary_curve_averages_over_all_trials() -> None:
     # trial A best: 39.2, 45, 45; trial B best: 50, 50, 60 -> mean 44.6, 47.5, 52.5
     trajectories = [make_trajectory([NAN, 45.0, NAN], seed=0), make_trajectory([50.0, NAN, 60.0], seed=1)]
     band = primary_curve(trajectories, seed=0)
-    assert np.allclose(band.mean, [44.6, 47.5, 52.5])
+    assert np.allclose(band.estimate, [44.6, 47.5, 52.5])
+    assert band.label == "bootstrap over trials"
+
+
+def test_primary_curve_is_reproducible_from_its_seed() -> None:
+    trajectories = [make_trajectory([40.0 + s, 45.0 + s % 3], seed=s) for s in range(12)]
+    first, second, other = (primary_curve(trajectories, seed=s, n_resamples=200) for s in (17, 17, 18))
+    assert np.array_equal(first.lo, second.lo) and np.array_equal(first.hi, second.hi)
+    assert not np.array_equal(first.lo, other.lo)
+
+
+def test_reference_curve_averages_only_trials_that_found_an_active() -> None:
+    # trial A: -, 45, 45; trial B: 50, 50, 60; trial C: -, -, - (never)
+    trajectories = [make_trajectory([NAN, 45.0, NAN], seed=0), make_trajectory([50.0, NAN, 60.0], seed=1),
+                    make_trajectory([NAN, NAN, NAN], seed=2)]
+    band, n = reference_curve(trajectories, seed=0)
+    assert n.tolist() == [1, 2, 2]  # contributing trials per experiment
+    assert np.allclose(band.estimate, [50.0, 47.5, 52.5])  # never the 39.2 floor
+    assert band.label == "bootstrap over trials"
+
+
+def test_reference_curve_is_nan_before_any_trial_found_an_active() -> None:
+    band, n = reference_curve([make_trajectory([NAN, 45.0])], seed=0, n_resamples=20)
+    assert n.tolist() == [0, 1] and np.isnan(band.estimate[0]) and band.estimate[1] == 45.0
 
 
 # --- secondary outcome: experiments to target ----------------------------------
@@ -121,17 +113,33 @@ def test_non_reaching_trial_is_in_the_fraction_and_not_in_the_median() -> None:
         make_trajectory([NAN, NAN, NAN, 60.0], seed=1),  # reaches it at experiment 4
         make_trajectory([50.0, NAN, 55.0, NAN], seed=2),  # never reaches it
     ]
-    summary = target_summary(trajectories, TARGET_SOFT)
+    summary = target_summary(trajectories, TARGET_SOFT, seed=0)
     # counted in the fraction: 2 of 3 trials, not 2 of 2
     assert summary.n_trials == 3
     assert summary.n_reached == 2
     assert summary.fraction_reached == pytest.approx(2 / 3)
     # excluded from the median: median of (2, 4) = 3, not median of (2, 4, budget)
     assert summary.median_experiments == 3.0
+    assert summary.role == "secondary" and "58.80" in summary.statistic
+    assert summary.fraction_interval.label == "Wilson over trials"
+
+
+@pytest.mark.parametrize(("n_reached", "has_interval"), [(19, False), (20, True)])
+def test_median_has_an_interval_only_from_twenty_reachers(n_reached: int, has_interval: bool) -> None:
+    trajectories = [make_trajectory([NAN] * (s % 5) + [60.0] + [NAN] * 5, seed=s) for s in range(n_reached)]
+    trajectories += [make_trajectory([50.0] * 6, seed=100 + s) for s in range(7)]  # never reach it
+    summary = target_summary(trajectories, TARGET_SOFT, seed=0)
+    assert summary.n_reached == n_reached and summary.n_trials == n_reached + 7
+    assert not np.isnan(summary.median_experiments), "the median itself is always reported"
+    if has_interval:
+        assert summary.median_interval.label == "bootstrap over trials" and summary.median_note == ""
+    else:
+        assert summary.median_interval is None and summary.median_note == TOO_FEW
+        assert "n_reached < 20" in TOO_FEW
 
 
 def test_no_trial_reaching_gives_nan_median_not_an_error() -> None:
-    summary = target_summary([make_trajectory([50.0, NAN])], TARGET_PAPER)
+    summary = target_summary([make_trajectory([50.0, NAN])], TARGET_PAPER, seed=0)
     assert summary.fraction_reached == 0.0
     assert np.isnan(summary.median_experiments)
 
@@ -141,6 +149,25 @@ def test_no_trial_reaching_gives_nan_median_not_an_error() -> None:
 def test_area_under_curve_is_mean_best_so_far_with_floor() -> None:
     # best so far: 39.2, 45, 45, 50 -> mean 44.8
     assert area_under_curve(make_trajectory([NAN, 45.0, NAN, 50.0])) == pytest.approx(44.8)
+
+
+def test_auc_is_the_only_primary_statistic() -> None:
+    assert AUC.role == "primary" and AUC.per_trial is area_under_curve
+    assert FINAL_BEST.role == "secondary" and FINAL_BEST.per_trial is final_best_t50
+
+
+def test_final_best_is_the_last_best_so_far_with_floor() -> None:
+    assert final_best_t50(make_trajectory([NAN, 45.0, 50.0, NAN])) == 50.0
+    assert final_best_t50(make_trajectory([NAN, NAN])) == 39.2
+
+
+def test_strategy_means_by_hand() -> None:
+    by_strategy = {"a": [make_trajectory([40.0, 50.0], seed=0), make_trajectory([NAN, 60.0], seed=1)]}
+    (auc,) = strategy_means(by_strategy, AUC, seed=0)
+    (final,) = strategy_means(by_strategy, FINAL_BEST, seed=0)
+    assert auc.mean == pytest.approx((45.0 + 49.6) / 2) and auc.role == "primary" and auc.n_trials == 2
+    assert final.mean == 55.0 and final.role == "secondary"
+    assert auc.mean_interval.label == "bootstrap over trials"
 
 
 def test_holm_by_hand() -> None:
@@ -164,22 +191,30 @@ def _three_strategies() -> dict[str, list[Trajectory]]:
     return by_strategy
 
 
-def test_wilcoxon_receives_pairs_matched_by_seed(monkeypatch) -> None:
+def test_wilcoxon_receives_differences_matched_by_seed(monkeypatch) -> None:
     calls = []
 
-    def spy(x, y, zero_method):
-        calls.append((np.asarray(x), np.asarray(y), zero_method))
+    def spy(differences, zero_method):
+        calls.append((np.asarray(differences), zero_method))
         return SimpleNamespace(pvalue=0.5)
 
     monkeypatch.setattr(analyse, "wilcoxon", spy)
-    paired_comparisons(_three_strategies(), seed=0, n_resamples=100)
-    a_vs_b = [(x, y) for x, y, _ in calls if np.allclose(y - x, 1.0)]
-    # a vs b once with Pratt and once with drop-zeros; x is a, y is b, row i is the same seed
-    assert len(a_vs_b) == 2
-    for x, y in a_vs_b:
-        assert np.allclose(x, 40.0 + np.arange(6))
-        assert np.allclose(y, 41.0 + np.arange(6))
-    assert sorted({method for _, _, method in calls}) == ["pratt", "wilcox"]
+    by_strategy = _three_strategies()
+    # seed-dependent gaps: b - a = s, so a wrong pairing would change the sequence
+    by_strategy["b"] = [make_trajectory([40.0 + 2 * s] * 4, seed=s) for s in reversed(range(6))]
+    paired_comparisons(by_strategy, seed=0, n_resamples=100)
+    # a vs b once with Pratt and once with drop-zeros; a - b, row i is seed i
+    a_vs_b = [d for d, _ in calls[:2]]
+    for differences in a_vs_b:
+        assert np.allclose(differences, -np.arange(6.0))
+    assert [method for _, method in calls[:2]] == ["pratt", "wilcox"]
+
+
+def test_primary_p_is_pratt_and_the_other_is_drop_zeros(monkeypatch) -> None:
+    monkeypatch.setattr(analyse, "wilcoxon", lambda d, zero_method: SimpleNamespace(
+        pvalue=0.2 if zero_method == "pratt" else 0.1))
+    result = paired_comparisons(_three_strategies(), seed=0, n_resamples=50)[0]
+    assert (result.p_pratt, result.p_drop_zeros) == (0.2, 0.1)
 
 
 def test_paired_result_fields_by_hand() -> None:
@@ -188,7 +223,10 @@ def test_paired_result_fields_by_hand() -> None:
     a_b = results[("a", "b")]
     # every difference a - b is exactly -1
     assert a_b.n_pairs == 6 and a_b.n_zero == 0
-    assert a_b.median_difference == -1.0 and a_b.ci_low == -1.0 and a_b.ci_high == -1.0
+    interval = a_b.median_difference_interval
+    assert a_b.median_difference == -1.0 and interval.lo == -1.0 and interval.hi == -1.0
+    assert interval.label == "bootstrap over trials"
+    assert a_b.statistic == AUC.name and a_b.role == "primary"
     a_c = results[("a", "c")]
     # identical on every seed: six zeros, p = 1 under both rules, nothing to disagree on
     assert a_c.n_zero == 6 and a_c.median_difference == 0.0
@@ -196,7 +234,7 @@ def test_paired_result_fields_by_hand() -> None:
 
 
 def test_holm_adjusts_each_family_and_disagreement_is_flagged(monkeypatch) -> None:
-    def fake(x, y, zero_method):
+    def fake(differences, zero_method):
         # drop-zeros finds every pair "significant", Pratt finds none
         return SimpleNamespace(pvalue=0.001 if zero_method == "wilcox" else 0.3)
 
@@ -210,32 +248,78 @@ def test_holm_adjusts_each_family_and_disagreement_is_flagged(monkeypatch) -> No
         assert result.tests_disagree
 
 
+# --- zero tolerance (spec 2.7) ----------------------------------------------------
+
+def test_zero_tolerance_snaps_below_1e_9_only() -> None:
+    assert analyse.ZERO_TOLERANCE == 1e-9
+    snapped = snap_zeros(np.array([9.9e-10, -9.9e-10, 1.1e-9, -1.1e-9, 0.1]))
+    assert snapped.tolist() == [0.0, 0.0, 1.1e-9, -1.1e-9, 0.1]
+
+
+def test_equal_aucs_that_differ_in_the_last_bits_count_as_ties() -> None:
+    """The same values summed in another order: equal AUC, different float."""
+    one, two = [40.1, 40.2, 40.3], [40.0, 40.3, 40.3]  # both best-so-far curves sum to 120.6
+    a, b = make_trajectory(one, seed=0), make_trajectory(two, seed=0)
+    assert area_under_curve(a) != area_under_curve(b), "the example must differ in the last bits"
+    (result,) = paired_comparisons({"a": [a], "b": [b]}, seed=0, n_resamples=20)
+    assert result.n_zero == 1 and result.median_difference == 0.0 and result.p_pratt == 1.0
+
+
+# --- secondary statistics -----------------------------------------------------------
+
+def test_final_best_is_its_own_labelled_secondary_family() -> None:
+    by_strategy = _three_strategies()
+    results = paired_comparisons(by_strategy, FINAL_BEST, seed=0, n_resamples=100)
+    assert {r.statistic for r in results} == {FINAL_BEST.name} and {r.role for r in results} == {"secondary"}
+    tie = next(r for r in results if (r.strategy_a, r.strategy_b) == ("a", "c"))
+    assert tie.n_zero == tie.n_pairs == 6 and tie.p_pratt == 1.0  # ties on every seed: p = 1
+
+
+def _reach(pattern: str, strategy: str) -> list[Trajectory]:
+    """One trial per character: 'x' reaches 58.8, '.' does not."""
+    return [make_trajectory([60.0 if c == "x" else 50.0], seed=s, strategy=strategy) for s, c in enumerate(pattern)]
+
+
+def test_mcnemar_by_hand() -> None:
+    by_strategy = {"a": _reach("xxxxxx..", "a"), "b": _reach("x.....x.", "b")}
+    (result,) = mcnemar_comparisons(by_strategy, TARGET_SOFT, seed=0)
+    # a only: seeds 1-5 (5 discordant); b only: seed 6 (1 discordant)
+    assert (result.n_only_a, result.n_only_b, result.n_pairs) == (5, 1, 8)
+    # two-sided exact binomial, 5 of 6 at 1/2: 2 * (6 + 1) / 64
+    assert result.p_exact == pytest.approx(14 / 64)
+    assert result.difference_in_fraction == pytest.approx(6 / 8 - 2 / 8)
+    assert result.difference_interval.label == "bootstrap over trials"
+    assert result.role == "secondary" and "58.80" in result.statistic
+
+
+def test_mcnemar_without_discordant_pairs_is_p_one() -> None:
+    by_strategy = {"a": _reach("xx.", "a"), "b": _reach("xx.", "b")}
+    (result,) = mcnemar_comparisons(by_strategy, TARGET_SOFT, seed=0)
+    assert result.p_exact == 1.0 and (result.n_only_a, result.n_only_b) == (0, 0)
+    assert result.difference_in_fraction == 0.0
+
+
+def test_mcnemar_pairs_by_seed_not_by_order() -> None:
+    by_strategy = {"a": _reach("xx..", "a"), "b": list(reversed(_reach("xx..", "b")))}
+    (result,) = mcnemar_comparisons(by_strategy, TARGET_SOFT, seed=0)
+    assert (result.n_only_a, result.n_only_b) == (0, 0)
+
+
+def test_mcnemar_holm_family_is_the_six_pairs_of_one_target() -> None:
+    patterns = {"p": "x" * 10, "q": "." * 10, "r": "." * 10, "s": "." * 10}
+    results = mcnemar_comparisons({k: _reach(v, k) for k, v in patterns.items()}, TARGET_SOFT, seed=0)
+    assert len(results) == 6
+    smallest = min(r.p_exact for r in results)
+    assert smallest == pytest.approx(2 / 1024)
+    first = next(r for r in results if r.p_exact == smallest)
+    assert first.p_exact_holm == pytest.approx(6 * smallest)  # six tests, not twelve or three
+
+
 def test_unpaired_seed_sets_are_rejected() -> None:
     by_strategy = _three_strategies()
     by_strategy["b"] = by_strategy["b"][1:]
     with pytest.raises(ValueError, match="seed"):
         paired_comparisons(by_strategy, seed=0)
-
-
-# --- fallback statistics --------------------------------------------------------
-
-def test_fallback_summary_by_hand() -> None:
-    no, empty = Fallback.NO_ACTIVE_YET, Fallback.EMPTY_POSITIVE_SET
-    trajectories = [
-        # 0-based first active at index 2; NO_ACTIVE_YET in rounds 1 and 2 (round 0 is the draw)
-        make_trajectory([NAN, NAN, 50.0, 51.0], seed=0, fallback=[None, no, no, empty]),
-        make_trajectory([50.0, 51.0, 52.0, 53.0], seed=1),
-    ]
-    summary = fallback_summary(trajectories)
-    assert summary["n_trials"] == 2
-    assert summary["rounds_to_first_active_mean"] == 1.0  # (2 + 0) / 2
-    assert summary["rounds_to_first_active_median"] == 1.0
-    assert summary["rounds_to_first_active_max"] == 2
-    assert summary["n_trials_never_active"] == 0
-    assert summary["NO_ACTIVE_YET_rounds_per_trial"] == 1.0  # 2 rounds over 2 trials
-    assert summary["NO_ACTIVE_YET_fraction_of_trials"] == 0.5
-    assert summary["EMPTY_POSITIVE_SET_rounds_per_trial"] == 0.5
-    assert summary["ALL_ACTIVE_rounds_per_trial"] == 0.0
 
 
 def test_four_strategies_give_exactly_the_six_pairs() -> None:

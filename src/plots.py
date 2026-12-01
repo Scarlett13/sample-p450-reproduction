@@ -18,6 +18,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 from src.dataset import TARGET_PAPER, TARGET_SOFT  # noqa: E402
+from src.intervals import Band  # noqa: E402
 
 STRATEGY_COLOURS = {"random": "#2a78d6", "ucb": "#eb6834", "ucb_positive": "#1baf7a", "expected_ucb": "#eda100"}
 MODEL_COLOURS = {"gp": "#2a78d6", "baseline": "#eb6834"}
@@ -59,41 +60,64 @@ def _save(figure: plt.Figure, path: Path) -> None:
     plt.close(figure)
 
 
-def plot_primary_curves(curves: dict, path: Path) -> None:
-    """Mean best active T50 so far, with its bootstrap 95% band, per strategy."""
-    figure, axis = plt.subplots(figsize=(8, 5))
-    ends: list[tuple[float, float, str]] = []
-    for name, band in curves.items():
-        x = np.arange(1, len(band.mean) + 1)
+def _draw_bands(axis: plt.Axes, bands: dict[str, Band]) -> list[tuple[float, float, str]]:
+    """Line and band per strategy; nan points are gaps. Returns the line ends to label."""
+    ends = []
+    for name, band in bands.items():
+        x = np.arange(1, len(band.estimate) + 1)
+        last = _last_point(x, band.estimate)
+        if last is None:
+            continue  # nothing to draw (Random fits no model), so no legend entry
         colour = STRATEGY_COLOURS.get(name, MUTED)
-        axis.fill_between(x, band.low, band.high, color=colour, alpha=0.18, linewidth=0)
-        axis.plot(x, band.mean, color=colour, linewidth=2, label=name)
-        ends.append((x[-1] + 1.5, float(band.mean[-1]), name))
-    for target, text in ((TARGET_PAPER, "paper target 61.88 C"), (TARGET_SOFT, "soft target 58.80 C")):
-        axis.axhline(target, color=MUTED, linewidth=1, linestyle="--")
-        axis.annotate(text, (1, target), xytext=(2, 3), textcoords="offset points", fontsize=8, color=MUTED)
-    _style(axis, "experiments (initial draw included)", "best active T50 so far (C)",
-           "Best T50 found vs experiments - mean and bootstrap 95% band over trials")
-    _label_ends(axis, ends)
-    axis.legend(frameon=False, loc="lower right")
+        axis.fill_between(x, band.lo, band.hi, color=colour, alpha=0.18, linewidth=0)
+        axis.plot(x, band.estimate, color=colour, linewidth=2, label=name)
+        ends.append((last[0] + 1.5, last[1], name))
+    return ends
+
+
+def _band_label(bands: dict[str, Band]) -> str:
+    """The unit printed beside the bands, taken from the bands themselves."""
+    labels = sorted({band.label for band in bands.values()})
+    assert len(labels) == 1, f"one figure, one interval type; got {labels}"
+    return f"95% {labels[0]}"
+
+
+def plot_primary_curves(
+    primary: dict[str, Band], reference: dict[str, Band], contributing: dict[str, np.ndarray], path: Path,
+    *, label: str,
+) -> None:
+    """Primary panel, reference-style secondary panel and its contributing n (spec 2.7)."""
+    figure, (top, middle, bottom) = plt.subplots(
+        3, 1, figsize=(8.5, 11), sharex=True, gridspec_kw={"height_ratios": [5, 4, 2]})
+    panels = ((top, primary, "PRIMARY: all trials, 39.2 C before a trial's first active"),
+              (middle, reference, "SECONDARY, reference style: only trials that have found an active"))
+    for axis, bands, title in panels:
+        ends = _draw_bands(axis, bands)
+        for target, text in ((TARGET_PAPER, "paper target 61.88 C"), (TARGET_SOFT, "soft target 58.80 C")):
+            axis.axhline(target, color=MUTED, linewidth=1, linestyle="--")
+            axis.annotate(text, (1, target), xytext=(2, 3), textcoords="offset points", fontsize=8, color=MUTED)
+        _style(axis, "", "best active T50 so far (C)", f"{title}\nmean, band = {_band_label(bands)}")
+        _label_ends(axis, ends)
+        axis.legend(frameon=False, loc="lower right")
+    for name, n in contributing.items():
+        bottom.plot(np.arange(1, len(n) + 1), n, color=STRATEGY_COLOURS.get(name, MUTED), linewidth=2, label=name)
+    _style(bottom, "experiments (initial draw included)", "contributing n",
+           "Trials behind each point of the secondary panel")
+    bottom.set_ylim(bottom=0)
+    bottom.legend(frameon=False, loc="lower right", fontsize=8)
+    figure.suptitle(label, color=MUTED, fontsize=9)
     _save(figure, path)
 
 
-def plot_by_round(series: dict[str, np.ndarray], path: Path, *, ylabel: str, title: str) -> None:
-    """One line per strategy over rounds; nan rounds (no fit) are left as gaps."""
-    figure, axis = plt.subplots(figsize=(8, 4.5))
-    ends = []
-    for name, values in series.items():
-        values = np.asarray(values, dtype=np.float64)
-        x = np.arange(1, len(values) + 1)
-        last = _last_point(x, values)
-        if last is None:
-            continue  # no fit in any round (Random): nothing to draw, so no legend entry
-        axis.plot(x, values, color=STRATEGY_COLOURS.get(name, MUTED), linewidth=2, label=name)
-        ends.append((last[0] + 1.5, last[1], name))
-    _style(axis, "experiment (round + 1)", ylabel, title)
+def plot_by_round(bands: dict[str, Band], path: Path, *, ylabel: str, title: str, label: str) -> None:
+    """One line and band per strategy over rounds; nan rounds (no fit) are left as gaps."""
+    figure, axis = plt.subplots(figsize=(8, 4.8))
+    ends = _draw_bands(axis, bands)
+    _style(axis, "experiment (round + 1)", ylabel, f"{title}\nband = {_band_label(bands)}")
     _label_ends(axis, ends)
-    axis.legend(frameon=False)
+    if ends:
+        axis.legend(frameon=False)
+    figure.suptitle(label, color=MUTED, fontsize=9)
     _save(figure, path)
 
 

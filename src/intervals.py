@@ -18,7 +18,7 @@ formats itself and names its own CSV columns, so no caller can drop the label.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 
 import numpy as np
 from scipy import stats
@@ -80,6 +80,34 @@ class Band:
 
     def at(self, index: int) -> Interval:
         return Interval(float(self.lo[index]), float(self.hi[index]), self.unit, self.method)
+
+
+@dataclass(frozen=True)
+class Estimate:
+    """One reported number with its interval. n counts what it was computed from."""
+
+    quantity: str
+    value: float
+    interval: Interval
+    n: int
+
+
+def flat_row(record) -> dict:
+    """A result dataclass as one CSV row. Each Interval field becomes lo, hi and label columns.
+
+    A field named x_interval gives x_lo, x_hi and x_interval. A missing
+    interval (None) is spelled out, never left looking like a bare number.
+    """
+    row: dict = {}
+    for item in fields(record):
+        value = getattr(record, item.name)
+        if item.name == "interval" or item.name.endswith("_interval"):
+            prefix = item.name.removesuffix("_interval") if item.name != "interval" else "value"
+            row.update(value.columns(prefix) if value is not None else
+                       {f"{prefix}_lo": float("nan"), f"{prefix}_hi": float("nan"), f"{prefix}_interval": "none"})
+        else:
+            row[item.name] = value
+    return row
 
 
 # --- bootstrap -----------------------------------------------------------------
@@ -161,6 +189,19 @@ def _entry_at(counts: np.ndarray, row_of: np.ndarray, position: np.ndarray) -> n
     return entries[resample, np.argmax(inside > position[:, None], axis=1)]
 
 
+def _pooled_medians(values: np.ndarray, counts: np.ndarray) -> np.ndarray:
+    """Per resample, the median of all non-nan entries of values, rows weighted by counts."""
+    rows, columns = np.nonzero(~np.isnan(values))
+    if len(rows) == 0:
+        return np.full(len(counts), np.nan)
+    order = np.argsort(values[rows, columns], kind="stable")
+    ordered, row_of = values[rows, columns][order], rows[order]
+    total = counts @ np.bincount(rows, minlength=len(values))
+    lower = ordered[_entry_at(counts, row_of, (total - 1) // 2)]
+    upper = ordered[_entry_at(counts, row_of, total // 2)]
+    return np.where(total > 0, (lower + upper) / 2, np.nan)
+
+
 def bootstrap_pooled_median(
     values: np.ndarray, *, seed: int, unit: str, n_resamples: int = N_RESAMPLES,
 ) -> Interval:
@@ -170,17 +211,21 @@ def bootstrap_pooled_median(
     a weight, and the weighted median is the mean of its two middle entries.
     """
     values = np.asarray(values, dtype=np.float64)
-    rows, columns = np.nonzero(~np.isnan(values))
-    if len(rows) == 0:
-        return Interval(float("nan"), float("nan"), unit, "bootstrap")
-    order = np.argsort(values[rows, columns], kind="stable")
-    ordered, row_of = values[rows, columns][order], rows[order]
-    counts = _counts(len(values), seed, n_resamples)
-    total = counts @ np.bincount(rows, minlength=len(values))
-    lower = ordered[_entry_at(counts, row_of, (total - 1) // 2)]
-    upper = ordered[_entry_at(counts, row_of, total // 2)]
-    low, high = _percentiles(np.where(total > 0, (lower + upper) / 2, np.nan)[:, None])
+    low, high = _percentiles(_pooled_medians(values, _counts(len(values), seed, n_resamples))[:, None])
     return Interval(float(low[0]), float(high[0]), unit, "bootstrap")
+
+
+def bootstrap_median_band(values: np.ndarray, *, seed: int, unit: str, n_resamples: int = N_RESAMPLES) -> Band:
+    """Median over rows per column, nan entries ignored; whole rows are resampled."""
+    values = np.asarray(values, dtype=np.float64)
+    counts = _counts(len(values), seed, n_resamples)
+    estimate = np.full(values.shape[1], np.nan)
+    low, high = estimate.copy(), estimate.copy()
+    for column in np.flatnonzero(~np.isnan(values).all(axis=0)):
+        present = values[:, column][~np.isnan(values[:, column])]
+        estimate[column] = np.median(present)
+        (low[column],), (high[column],) = _percentiles(_pooled_medians(values[:, [column]], counts)[:, None])
+    return Band(estimate, low, high, unit, "bootstrap")
 
 
 # --- closed forms --------------------------------------------------------------

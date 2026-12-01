@@ -15,6 +15,8 @@ from src.diagnostics import (
     NOISE_LOWER_BOUND_MESSAGE,
     FitLog,
     FitRecord,
+    fallback_per_trial,
+    fallback_summary,
     fit_record,
     median_sigma_by_round,
     near_bound,
@@ -197,28 +199,43 @@ def test_lower_bound_fraction_and_by_round() -> None:
                         [np.nan, 0.0, np.nan, 5.0]),
     ]
     # regressor fits: True, False, True, True -> 3 of 4
-    assert noise_lower_bound_fraction(trajectories, "regressor") == 0.75
-    assert noise_lower_bound_fraction(trajectories, "classifier") == 1.0
-    fraction, n_fits = noise_lower_bound_by_round(trajectories, "regressor")
+    regressor = noise_lower_bound_fraction(trajectories, "regressor", seed=0, n_resamples=200)
+    classifier = noise_lower_bound_fraction(trajectories, "classifier", seed=0, n_resamples=200)
+    assert (regressor.value, regressor.n) == (0.75, 4) and (classifier.value, classifier.n) == (1.0, 1)
+    # the trial is the unit: trial 1 alone gives 1/2, trial 2 alone gives 2/2
+    assert (regressor.interval.lo, regressor.interval.hi) == (0.5, 1.0)
+    band, n_fits = noise_lower_bound_by_round(trajectories, "regressor", seed=0, n_resamples=200)
     assert np.array_equal(n_fits, [0, 2, 1, 1])
-    assert np.isnan(fraction[0])
-    assert np.array_equal(fraction[1:], [1.0, 0.0, 1.0])
+    assert np.isnan(band.estimate[0])
+    assert np.array_equal(band.estimate[1:], [1.0, 0.0, 1.0])
 
-    median, n_trials = median_sigma_by_round(trajectories)
+    sigma, n_trials = median_sigma_by_round(trajectories, seed=0, n_resamples=200)
     assert np.array_equal(n_trials, [0, 2, 1, 2])
-    assert np.isnan(median[0])
-    assert np.array_equal(median[1:], [0.5, 2.0, 4.0])
+    assert np.isnan(sigma.estimate[0])
+    assert np.array_equal(sigma.estimate[1:], [0.5, 2.0, 4.0])
+
+
+def test_every_per_fit_interval_is_a_bootstrap_over_trials() -> None:
+    """Spec 2.3: fits inside a trial are not independent, so never Wilson on fits."""
+    trajectories = [_FakeTrajectory([_record(1, "regressor", s % 2 == 0)], [np.nan, 1.0 + s, 2.0, 3.0])
+                    for s in range(5)]
+    kwargs = {"seed": 0, "n_resamples": 50}
+    assert noise_lower_bound_fraction(trajectories, "regressor", **kwargs).interval.label == "bootstrap over trials"
+    assert noise_lower_bound_by_round(trajectories, "regressor", **kwargs)[0].label == "bootstrap over trials"
+    assert median_sigma_by_round(trajectories, **kwargs)[0].label == "bootstrap over trials"
+    assert overall_median_sigma(trajectories, **kwargs).interval.label == "bootstrap over trials"
 
 
 def test_summaries_reject_unknown_model_name() -> None:
     with pytest.raises(ValueError, match="model"):
-        noise_lower_bound_fraction([_FakeTrajectory([], [np.nan] * 4)], "ridge")
+        noise_lower_bound_fraction([_FakeTrajectory([], [np.nan] * 4)], "ridge", seed=0)
 
 
 def test_overall_median_sigma_ignores_rounds_without_a_regressor() -> None:
     trajectories = [_FakeTrajectory([], [np.nan, 1.0, 3.0, np.nan]), _FakeTrajectory([], [np.nan, 2.0, np.nan, 9.0])]
     # present values 1, 3, 2, 9 -> median 2.5
-    assert overall_median_sigma(trajectories) == 2.5
+    sigma = overall_median_sigma(trajectories, seed=0, n_resamples=100)
+    assert (sigma.value, sigma.n) == (2.5, 4)
 
 
 def test_summary_line_by_hand() -> None:
@@ -228,15 +245,66 @@ def test_summary_line_by_hand() -> None:
         _FakeTrajectory([_record(1, "regressor", True, n_warnings=2), _record(3, "regressor", True)],
                         [np.nan, 0.5, np.nan, 5.0]),
     ]
-    # 5 GP fits: 4 regressor (3 at the bound = 75.0%), 1 classifier (0 = 0.0%);
-    # 3 warnings caught; sigma values 1, 2, 3, 0.5, 5 -> median 2
-    assert summary_line("ucb", trajectories) == (
+    # 5 GP fits: 4 regressor (3 at the bound = 0.75), 1 classifier (0); 3 warnings caught;
+    # sigma values 1, 2, 3, 0.5, 5 -> median 2. Every interval prints its unit.
+    share = noise_lower_bound_fraction(trajectories, "regressor", seed=0, n_resamples=200)
+    sigma = overall_median_sigma(trajectories, seed=0, n_resamples=200)
+    line = summary_line("ucb", trajectories, seed=0, n_resamples=200)
+    assert line == (
         "ucb: 5 GP fits (4 regressor, 1 classifier); noise_level at its lower bound in "
-        "3 (75.0%) regressor and 0 (0.0%) classifier fits; 3 ConvergenceWarnings caught; "
-        "median predictive sigma 2.00 C"
+        f"3 (0.75 {share.interval}) regressor and 0 (0 [0, 0] (95% bootstrap over trials)) classifier fits; "
+        f"3 ConvergenceWarnings caught; median predictive sigma 2.00 C {sigma.interval}"
     )
+    assert line.count("bootstrap over trials") == 3
 
 
 def test_summary_line_for_a_strategy_without_models() -> None:
     trajectories = [_FakeTrajectory([], [np.nan] * 4)]
-    assert summary_line("random", trajectories) == "random: 0 GP fits (this strategy fits no model)"
+    assert summary_line("random", trajectories, seed=0) == "random: 0 GP fits (this strategy fits no model)"
+
+
+# --- fallback statistics (spec 2.5) ----------------------------------------------
+
+class _FallbackTrajectory:
+    def __init__(self, first, counts, seed):
+        self.strategy, self.seed, self._first, self._counts = "ucb", seed, first, counts
+
+    def rounds_to_first_active(self):
+        return self._first
+
+    def fallback_counts(self):
+        return {kind: self._counts.get(kind, 0) for kind in Fallback}
+
+
+def _fallback_trials() -> list:
+    no, empty = Fallback.NO_ACTIVE_YET, Fallback.EMPTY_POSITIVE_SET
+    return [_FallbackTrajectory(2, {no: 2, empty: 1}, 0), _FallbackTrajectory(0, {}, 1),
+            _FallbackTrajectory(None, {no: 3}, 2), _FallbackTrajectory(4, {}, 3)]
+
+
+def test_fallback_summary_by_hand() -> None:
+    rows = {e.quantity: e for e in fallback_summary(_fallback_trials(), seed=0, n_resamples=100)}
+    never = rows["fraction of trials that never found an active"]
+    assert (never.value, never.n, never.interval.label) == (0.25, 4, "Wilson over trials")
+    mean = rows["rounds before the first active, mean over trials that found one"]
+    assert (mean.value, mean.n, mean.interval.label) == (2.0, 3, "bootstrap over trials")  # (2 + 0 + 4) / 3
+    assert rows["rounds before the first active, median over trials that found one"].value == 2.0
+    assert rows["NO_ACTIVE_YET: mean rounds per trial"].value == 1.25  # (2 + 0 + 3 + 0) / 4
+    fired = rows["NO_ACTIVE_YET: fraction of trials in which it ever fired"]
+    assert (fired.value, fired.interval.label) == (0.5, "Wilson over trials")
+    assert rows["EMPTY_POSITIVE_SET: fraction of trials in which it ever fired"].value == 0.25
+    assert rows["ALL_ACTIVE: mean rounds per trial"].value == 0.0
+
+
+def test_fallback_summary_when_no_trial_found_an_active() -> None:
+    rows = [e.quantity for e in fallback_summary([_FallbackTrajectory(None, {}, 0)], seed=0, n_resamples=20)]
+    assert not any(q.startswith("rounds before") for q in rows)
+
+
+def test_fallbacks_are_also_recorded_per_trial() -> None:
+    """Spec 2.5: recorded and reported per trial."""
+    rows = fallback_per_trial(_fallback_trials())
+    assert [r["seed"] for r in rows] == [0, 1, 2, 3]
+    assert [r["rounds_before_first_active"] for r in rows] == [2, 0, None, 4]
+    assert [r["NO_ACTIVE_YET_rounds"] for r in rows] == [2, 0, 3, 0]
+    assert rows[0]["EMPTY_POSITIVE_SET_rounds"] == 1

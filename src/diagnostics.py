@@ -1,4 +1,4 @@
-"""Instrumentation of every GP fit in the active-learning loop (spec 2.3).
+"""Per-fit GP records, noise-bound and fallback statistics (spec 2.3, 2.5).
 
 Spec 2.3 asks for the fitted sigma_0 and noise_level on every fit. Early in a
 trial the WhiteKernel noise_level often lands on its lower bound (1e-05) and
@@ -14,6 +14,10 @@ A value counts as "at a bound" when it lies within BOUND_TOLERANCE (1%) of it,
 relative to the bound. scikit-learn's own warning uses a much tighter test
 (np.isclose in log space), so every warned fit is flagged here, not vice versa.
 
+Fits within one trial are not independent, so every per-fit or per-round
+statistic gets a bootstrap over whole trials; a fraction of trials gets a
+Wilson interval (spec 2.3). The intervals carry their own unit.
+
 Nothing here sees a hidden measurement: records come from models fitted on
 revealed rows and from predictions over candidates.
 """
@@ -25,7 +29,18 @@ from dataclasses import dataclass, field
 import numpy as np
 from sklearn.gaussian_process import GaussianProcessClassifier, GaussianProcessRegressor
 
-from src.models import RoundModels, convergence_warnings, fitted_kernel_params
+from src.intervals import (
+    N_RESAMPLES,
+    Band,
+    Estimate,
+    bootstrap_mean,
+    bootstrap_median,
+    bootstrap_median_band,
+    bootstrap_pooled_median,
+    bootstrap_ratio_band,
+    wilson_interval,
+)
+from src.models import Fallback, RoundModels, convergence_warnings, fitted_kernel_params
 
 BOUND_TOLERANCE = 0.01  # "within 1% of either bound" (fixed with the user)
 MODEL_NAMES = ("classifier", "regressor")
@@ -106,60 +121,111 @@ def _check_model(model: str) -> None:
         raise ValueError(f"model must be one of {MODEL_NAMES}, got {model!r}")
 
 
-def noise_lower_bound_fraction(trajectories, model: str) -> float:
-    """Fraction of this model's fits, over all trials, with noise_level at its lower bound."""
+def _hits_and_fits(trajectories, model: str) -> tuple[np.ndarray, np.ndarray]:
+    """(trials x rounds) counts: fits with noise_level at its lower bound, and all fits."""
     _check_model(model)
-    flags = [r.noise_at_lower_bound for t in trajectories for r in t.fits if r.model == model]
-    return float(np.mean(flags)) if flags else float("nan")
-
-
-def noise_lower_bound_by_round(trajectories, model: str) -> tuple[np.ndarray, np.ndarray]:
-    """Per round: fraction of fits at the lower bound, and the number of fits."""
-    _check_model(model)
-    budget = trajectories[0].budget
-    hits = np.zeros(budget)
-    fits = np.zeros(budget, dtype=np.int64)
-    for trajectory in trajectories:
+    shape = (len(trajectories), trajectories[0].budget)
+    hits, fits = np.zeros(shape), np.zeros(shape)
+    for row, trajectory in enumerate(trajectories):
         for record in trajectory.fits:
             if record.model == model:
-                fits[record.round_number] += 1
-                hits[record.round_number] += record.noise_at_lower_bound
-    fraction = np.full(budget, np.nan)
-    fraction[fits > 0] = hits[fits > 0] / fits[fits > 0]
-    return fraction, fits
+                fits[row, record.round_number] += 1
+                hits[row, record.round_number] += record.noise_at_lower_bound
+    return hits, fits
 
 
-def median_sigma_by_round(trajectories) -> tuple[np.ndarray, np.ndarray]:
+def noise_lower_bound_fraction(trajectories, model: str, *, seed: int, n_resamples: int = N_RESAMPLES) -> Estimate:
+    """Fraction of this model's fits, over all trials, with noise_level at its lower bound."""
+    hits, fits = _hits_and_fits(trajectories, model)
+    band = bootstrap_ratio_band(hits.sum(axis=1, keepdims=True), fits.sum(axis=1, keepdims=True),
+                                seed=seed, unit="trials", n_resamples=n_resamples)
+    return Estimate(f"fraction of {model} fits with noise_level at its lower bound",
+                    float(band.estimate[0]), band.at(0), int(fits.sum()))
+
+
+def noise_lower_bound_by_round(
+    trajectories, model: str, *, seed: int, n_resamples: int = N_RESAMPLES,
+) -> tuple[Band, np.ndarray]:
+    """Per round: fraction of fits at the lower bound, and the number of fits."""
+    hits, fits = _hits_and_fits(trajectories, model)
+    band = bootstrap_ratio_band(hits, fits, seed=seed, unit="trials", n_resamples=n_resamples)
+    return band, fits.sum(axis=0).astype(np.int64)
+
+
+def median_sigma_by_round(trajectories, *, seed: int, n_resamples: int = N_RESAMPLES) -> tuple[Band, np.ndarray]:
     """Per round: median over trials of each trial's median candidate sigma, and n trials."""
     stacked = np.vstack([t.median_sigma for t in trajectories])
-    present = ~np.isnan(stacked)
-    n_trials = present.sum(axis=0)
-    median = np.full(stacked.shape[1], np.nan)
-    for round_number in np.flatnonzero(n_trials):
-        median[round_number] = np.median(stacked[present[:, round_number], round_number])
-    return median, n_trials
+    band = bootstrap_median_band(stacked, seed=seed, unit="trials", n_resamples=n_resamples)
+    return band, (~np.isnan(stacked)).sum(axis=0)
 
 
-def overall_median_sigma(trajectories) -> float:
+def overall_median_sigma(trajectories, *, seed: int, n_resamples: int = N_RESAMPLES) -> Estimate:
     """Median of every round's median candidate sigma, over rounds with a regressor."""
-    values = np.concatenate([t.median_sigma[~np.isnan(t.median_sigma)] for t in trajectories])
-    return float(np.median(values)) if len(values) else float("nan")
+    stacked = np.vstack([t.median_sigma for t in trajectories])
+    present = stacked[~np.isnan(stacked)]
+    return Estimate("median predictive sigma over candidates (C)",
+                    float(np.median(present)) if len(present) else float("nan"),
+                    bootstrap_pooled_median(stacked, seed=seed, unit="trials", n_resamples=n_resamples),
+                    len(present))
 
 
-def summary_line(strategy: str, trajectories) -> str:
+def summary_line(strategy: str, trajectories, *, seed: int, n_resamples: int = N_RESAMPLES) -> str:
     """One end-of-run line per strategy: fits, bound hits, warnings caught, sigma."""
     records = [r for t in trajectories for r in t.fits]
     if not records:
         return f"{strategy}: 0 GP fits (this strategy fits no model)"
-    parts = []
-    counts = {}
+    parts, counts = [], {}
     for model in ("regressor", "classifier"):
         fits = [r for r in records if r.model == model]
-        hits = sum(r.noise_at_lower_bound for r in fits)
         counts[model] = len(fits)
-        share = f"{100 * hits / len(fits):.1f}%" if fits else "n/a"
-        parts.append(f"{hits} ({share}) {model}")
+        if fits:
+            share = noise_lower_bound_fraction(trajectories, model, seed=seed, n_resamples=n_resamples)
+            hits = sum(r.noise_at_lower_bound for r in fits)
+            parts.append(f"{hits} ({share.value:.4g} {share.interval}) {model}")
+        else:
+            parts.append(f"0 (n/a) {model}")
     caught = sum(r.convergence_warnings for r in records)
+    sigma = overall_median_sigma(trajectories, seed=seed, n_resamples=n_resamples)
     return (f"{strategy}: {len(records)} GP fits ({counts['regressor']} regressor, {counts['classifier']} classifier); "
             f"noise_level at its lower bound in {parts[0]} and {parts[1]} fits; "
-            f"{caught} ConvergenceWarnings caught; median predictive sigma {overall_median_sigma(trajectories):.2f} C")
+            f"{caught} ConvergenceWarnings caught; median predictive sigma {sigma.value:.2f} C {sigma.interval}")
+
+
+# --- fallback statistics (spec 2.5) ----------------------------------------------
+
+def fallback_per_trial(trajectories) -> list[dict]:
+    """Per trial: rounds before the first active, and rounds each fallback was active."""
+    rows = []
+    for trajectory in trajectories:
+        counts = trajectory.fallback_counts()
+        rows.append({"strategy": trajectory.strategy, "seed": trajectory.seed,
+                     "rounds_before_first_active": trajectory.rounds_to_first_active(),
+                     **{f"{kind.name}_rounds": counts[kind] for kind in Fallback}})
+    return rows
+
+
+def fallback_summary(trajectories, *, seed: int, n_resamples: int = N_RESAMPLES) -> list[Estimate]:
+    """Rounds before the first active, and how often each fallback fired (spec 2.5)."""
+    n = len(trajectories)
+    first = [t.rounds_to_first_active() for t in trajectories]
+    found = np.array([f for f in first if f is not None], dtype=np.float64)
+    never = n - len(found)
+    out = [Estimate("fraction of trials that never found an active", never / n,
+                    wilson_interval(never, n, unit="trials"), n)]
+    if len(found):
+        out += [
+            Estimate("rounds before the first active, mean over trials that found one", float(found.mean()),
+                     bootstrap_mean(found, seed=seed, unit="trials", n_resamples=n_resamples), len(found)),
+            Estimate("rounds before the first active, median over trials that found one", float(np.median(found)),
+                     bootstrap_median(found, seed=seed, unit="trials", n_resamples=n_resamples), len(found)),
+        ]
+    for kind in Fallback:
+        per_trial = np.array([t.fallback_counts()[kind] for t in trajectories], dtype=np.float64)
+        fired = int(np.sum(per_trial > 0))
+        out += [
+            Estimate(f"{kind.name}: mean rounds per trial", float(per_trial.mean()),
+                     bootstrap_mean(per_trial, seed=seed, unit="trials", n_resamples=n_resamples), n),
+            Estimate(f"{kind.name}: fraction of trials in which it ever fired", fired / n,
+                     wilson_interval(fired, n, unit="trials"), n),
+        ]
+    return out

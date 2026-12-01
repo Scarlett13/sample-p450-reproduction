@@ -52,11 +52,13 @@ def main(argv: list[str] | None = None) -> int:
     features = encode(study.blocks, study.polymorphic_positions, study.alignment)
     by_strategy = run.run_simulation(study, features, strategies=args.strategies, trials=args.trials,
                                      budget=args.budget, seed=args.seed, n_init=args.n_init, n_jobs=args.n_jobs)
-    run.write_simulation_results(by_strategy, args.out, args.seed)
+    label = run.MAIN_STUDY if run.is_main_study(vars(args)) else run.SMOKE_RUN
+    run.write_settings(args.out, label, {k: v for k, v in vars(args).items() if k != "out"})
+    run.write_simulation_results(by_strategy, args.out, args.seed, label)
     for name, trajectories in by_strategy.items():
-        print(diagnostics.summary_line(name, trajectories), flush=True)
+        print(diagnostics.summary_line(name, trajectories, seed=args.seed), flush=True)
     if not args.skip_model_quality:
-        run.write_model_quality(study, features, args.out)
+        run.write_model_quality(study, features, args.out, label)
     return 0
 
 

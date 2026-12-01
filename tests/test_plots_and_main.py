@@ -1,5 +1,6 @@
 """Tests for src/plots.py and the CLI in src/main.py."""
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -8,9 +9,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from src import intervals
 from src import main
 from src import plots
-from src.analyse import Band
+from src import run
+from src.intervals import Band
 
 ROOT = Path(__file__).resolve().parent.parent
 STRATEGIES = ["random", "ucb", "ucb_positive", "expected_ucb"]
@@ -27,18 +30,42 @@ def test_strategy_colours_follow_the_entity_in_fixed_order() -> None:
     assert len(set(plots.STRATEGY_COLOURS.values())) == 4
 
 
+def _band(estimate) -> Band:
+    estimate = np.asarray(estimate, dtype=float)
+    return Band(estimate, estimate - 1, estimate + 1, "trials", "bootstrap")
+
+
 def test_primary_curve_figure_is_written(tmp_path: Path) -> None:
     x = np.linspace(40, 60, 10)
-    curves = {name: Band(x + i, x + i - 1, x + i + 1) for i, name in enumerate(STRATEGIES)}
+    curves = {name: _band(x + i) for i, name in enumerate(STRATEGIES)}
+    late = np.where(np.arange(10) < 2, np.nan, x)
     path = tmp_path / "curve.png"
-    plots.plot_primary_curves(curves, path)
+    plots.plot_primary_curves(curves, {name: _band(late) for name in STRATEGIES},
+                              {name: np.arange(10) for name in STRATEGIES}, path, label="test")
     assert _is_png(path)
 
 
+def test_primary_figure_has_a_labelled_secondary_panel_with_n_and_units(tmp_path: Path, monkeypatch) -> None:
+    """Spec 2.7: the reference-style curve is a clearly labelled secondary panel, with n per experiment."""
+    figures = []
+    monkeypatch.setattr(plots, "_save", lambda figure, path: figures.append(figure))
+    bands = {name: _band(np.linspace(40, 60, 10)) for name in STRATEGIES}
+    plots.plot_primary_curves(bands, bands, {name: np.arange(10) for name in STRATEGIES}, tmp_path / "x.png",
+                              label="REDUCED")
+    top, middle, bottom = figures[0].axes
+    titles = [axis.get_title(loc="left") for axis in (top, middle, bottom)]
+    assert titles[0].startswith("PRIMARY") and titles[1].startswith("SECONDARY, reference style")
+    assert all("bootstrap over trials" in title for title in titles[:2])
+    assert bottom.get_ylabel() == "contributing n" and len(bottom.lines) == 4
+    assert figures[0].get_suptitle() == "REDUCED"
+    plots.plt.close(figures[0])
+
+
 def test_by_round_figure_handles_nan_rounds(tmp_path: Path) -> None:
-    series = {"ucb": np.array([np.nan, np.nan, 0.5, 0.2]), "expected_ucb": np.array([np.nan, 1.0, 0.4, 0.1])}
+    bands = {"random": _band([np.nan] * 4), "ucb": _band([np.nan, np.nan, 0.5, 0.2]),
+             "expected_ucb": _band([np.nan, 1.0, 0.4, 0.1])}
     path = tmp_path / "noise.png"
-    plots.plot_by_round(series, path, ylabel="fraction of fits", title="noise at lower bound")
+    plots.plot_by_round(bands, path, ylabel="fraction of fits", title="noise at lower bound", label="test")
     assert _is_png(path)
 
 
@@ -67,6 +94,30 @@ def test_seed_is_required_to_be_an_int() -> None:
         main.build_parser().parse_args(["--seed", "abc"])
 
 
+def test_only_the_exact_spec_settings_are_called_the_main_study() -> None:
+    settings = vars(main.build_parser().parse_args([]))
+    assert run.is_main_study(settings)
+    for change in ({"trials": 20}, {"budget": 50}, {"n_init": 3}, {"seed": 1}, {"strategies": ["random", "ucb"]}):
+        assert not run.is_main_study({**settings, **change}), change
+
+
+KNOWN_LABELS = {f"{method} over {unit}" for method in intervals.METHODS for unit in intervals.UNITS} | {"none"}
+
+
+def _assert_every_interval_has_a_unit(out: Path) -> None:
+    """Spec 2.3: no *_lo / *_hi column without its *_interval column naming the unit."""
+    checked = 0
+    for path in out.glob("*.csv"):
+        table = pd.read_csv(path)
+        for column in [c for c in table.columns if c.endswith("_lo")]:
+            prefix = column.removesuffix("_lo")
+            assert f"{prefix}_hi" in table and f"{prefix}_interval" in table, (path.name, column)
+            assert set(table[f"{prefix}_interval"]) <= KNOWN_LABELS, (path.name, column)
+            checked += 1
+        assert "run_label" in table, path.name
+    assert checked >= 8, "the check must have looked at real interval columns"
+
+
 def test_cli_end_to_end_in_a_second_process(tmp_path: Path) -> None:
     out = tmp_path / "run"
     command = [sys.executable, "-m", "src.main", "--strategies", "random", "ucb",
@@ -81,11 +132,24 @@ def test_cli_end_to_end_in_a_second_process(tmp_path: Path) -> None:
 
     curves = pd.read_csv(out / "primary_curve.csv")
     assert list(curves["experiment"].unique()) == list(range(1, 9))
-    paired = pd.read_csv(out / "paired_tests.csv")
-    assert list(paired.columns[:2]) == ["strategy_a", "strategy_b"]
+    reference = pd.read_csv(out / "reference_curve.csv")
+    assert set(reference["curve"]) == {"secondary, reference style: only trials that have found an active"}
+    assert reference["n_contributing"].max() <= 3
+    paired = pd.read_csv(out / "paired_primary_auc.csv")
     assert {"n_zero", "p_pratt", "p_pratt_holm", "p_drop_zeros", "p_drop_zeros_holm", "tests_disagree"} <= set(paired)
+    for name, role in (("paired_primary_auc", "primary"), ("paired_secondary_final", "secondary"),
+                       ("paired_secondary_targets_mcnemar", "secondary"), ("targets", "secondary")):
+        table = pd.read_csv(out / f"{name}.csv")
+        assert set(table["role"]) == {role} and table["statistic"].notna().all(), name
     targets = pd.read_csv(out / "targets.csv")
     assert set(targets["target"]) == {61.88, 58.80}
+    assert set(targets["median_note"]) == {"too few to summarise (n_reached < 20)"}
+    assert pd.read_csv(out / "strategy_means.csv").groupby("role")["statistic"].nunique().to_dict() == {
+        "primary": 1, "secondary": 1}
+    _assert_every_interval_has_a_unit(out)
+    settings = json.loads((out / "settings.json").read_text(encoding="utf-8"))
+    assert settings["bootstrap_resamples"] == 10_000 and settings["bootstrap_method"] == "percentile"
+    assert settings["bootstrap_seed"] == 4 and settings["label"] == run.SMOKE_RUN
     # one end-of-run summary line per strategy; Random fits no GP
     lines = completed.stdout.splitlines()
     assert "random: 0 GP fits (this strategy fits no model)" in lines
@@ -94,7 +158,7 @@ def test_cli_end_to_end_in_a_second_process(tmp_path: Path) -> None:
     fits = pd.read_csv(out / "fits.csv")
     assert {"strategy", "seed", "round_number", "model", "n_revealed", "n_fitted", "sigma_0", "noise_level",
             "noise_at_lower_bound", "convergence_warnings", "warned_noise_lower_bound"} <= set(fits.columns)
-    for name in ("fallbacks.csv", "fit_summary.csv", "noise_bound_by_round.csv", "sigma_by_round.csv", "fits.csv"):
+    for name in ("fallbacks.csv", "fallbacks_per_trial.csv", "fit_summary.csv", "noise_bound_by_round.csv", "sigma_by_round.csv", "fits.csv"):
         assert (out / name).exists(), name
     for name in ("primary_curve.png", "noise_lower_bound_by_round.png", "median_sigma_by_round.png"):
         assert _is_png(out / name), name

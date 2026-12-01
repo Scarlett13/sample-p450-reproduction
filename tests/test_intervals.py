@@ -10,13 +10,16 @@ from src import intervals
 from src.intervals import (
     N_RESAMPLES,
     Band,
+    Estimate,
     Interval,
     bootstrap_indices,
     bootstrap_mean,
     bootstrap_mean_band,
     bootstrap_median,
+    bootstrap_median_band,
     bootstrap_pooled_median,
     bootstrap_ratio_band,
+    flat_row,
     range_interval,
     t_interval,
     welch_interval,
@@ -193,3 +196,33 @@ def test_welch_interval_of_two_constant_samples_is_the_difference() -> None:
 def test_range_is_min_and_max() -> None:
     result = range_interval([0.7, 0.2, 0.9], unit="blocks")
     assert (result.lo, result.hi) == (0.2, 0.9)
+
+
+# --- medians per column, and CSV rows ------------------------------------------------
+
+def test_median_band_matches_the_single_column_bootstrap() -> None:
+    values = np.random.default_rng(3).normal(size=(15, 3))
+    values[:, 1] = np.nan
+    values[2:5, 2] = np.nan
+    band = bootstrap_median_band(values, seed=4, unit="trials", n_resamples=200)
+    for column in (0, 2):
+        single = bootstrap_pooled_median(values[:, [column]], seed=4, unit="trials", n_resamples=200)
+        assert band.at(column) == single
+        assert band.estimate[column] == np.nanmedian(values[:, column])
+    assert np.isnan(band.estimate[1]) and np.isnan(band.lo[1]) and band.label == "bootstrap over trials"
+
+
+def test_flat_row_never_separates_a_value_from_its_label() -> None:
+    row = flat_row(Estimate("fraction of fits", 0.3, Interval(0.1, 0.5, "trials", "bootstrap"), 12))
+    assert row == {"quantity": "fraction of fits", "value": 0.3, "value_lo": 0.1, "value_hi": 0.5,
+                   "value_interval": "bootstrap over trials", "n": 12}
+
+
+def test_flat_row_spells_out_a_missing_interval() -> None:
+    @dataclasses.dataclass(frozen=True)
+    class Row:
+        median: float
+        median_interval: Interval | None
+
+    row = flat_row(Row(3.0, None))
+    assert row["median_interval"] == "none" and np.isnan(row["median_lo"]) and np.isnan(row["median_hi"])

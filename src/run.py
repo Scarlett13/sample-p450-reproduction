@@ -9,6 +9,7 @@ n_jobs, so results are bit-identical for any value.
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from collections.abc import Sequence
@@ -23,14 +24,21 @@ from threadpoolctl import threadpool_limits
 from src import analyse
 from src import diagnostics
 from src import plots
+from src.acquisition import STRATEGIES
 from src.dataset import StudySet
+from src.intervals import CI_LEVEL, N_RESAMPLES, Band, flat_row
 from src.model_quality import evaluate_block_holdout, evaluate_cv
 from src.simulate import Trajectory, run_trial
+
+MAIN_STUDY, SMOKE_RUN = "main study", "SMOKE RUN, not a result"
 
 logger = logging.getLogger("run")
 
 
-def _write(frame: pd.DataFrame, path: Path) -> None:
+def _write(rows: list[dict], path: Path, label: str, columns: list[str] | None = None) -> None:
+    """One CSV; run_label says which study every row belongs to."""
+    frame = pd.DataFrame(rows, columns=columns)
+    frame.insert(0, "run_label", label)
     with open(path, "w", encoding="utf-8", newline="") as handle:
         frame.to_csv(handle, index=False)
 
@@ -66,55 +74,106 @@ def run_simulation(
     return by_strategy
 
 
-def write_simulation_results(by_strategy: dict[str, list[Trajectory]], out: Path, seed: int) -> None:
-    _write(pd.DataFrame([row for ts in by_strategy.values() for t in ts for row in _trajectory_rows(t)]),
-           out / "trajectories.csv")
-    _write(pd.DataFrame([{"strategy": t.strategy, "seed": t.seed, **asdict(record)}
-                         for ts in by_strategy.values() for t in ts for record in t.fits],
-                        columns=["strategy", "seed", *diagnostics.FitRecord.__dataclass_fields__]), out / "fits.csv")
+def is_main_study(settings: dict) -> bool:
+    """True only for the exact spec 2.7 settings; anything else is labelled a smoke run."""
+    return (settings["trials"], settings["budget"], settings["n_init"], settings["seed"]) == (1000, 100, 1, 0) \
+        and list(settings["strategies"]) == list(STRATEGIES)
 
-    curves = {name: analyse.primary_curve(ts, seed=seed) for name, ts in by_strategy.items()}
-    _write(pd.DataFrame([{"strategy": name, "experiment": k + 1, "n_trials": len(by_strategy[name]),
-                          "mean": band.mean[k], "low": band.low[k], "high": band.high[k]}
-                         for name, band in curves.items() for k in range(len(band.mean))]), out / "primary_curve.csv")
-    _write(pd.DataFrame([{"strategy": name, "target_name": target_name, **asdict(analyse.target_summary(ts, target))}
-                         for name, ts in by_strategy.items()
-                         for target_name, target in analyse.TARGETS.items()]), out / "targets.csv")
+
+def write_settings(out: Path, label: str, settings: dict) -> None:
+    """Everything needed to rerun and read these results, bootstrap settings included (spec 2.7)."""
+    everything = {"label": label, **settings, "bootstrap_resamples": N_RESAMPLES,
+                  "bootstrap_method": "percentile", "bootstrap_unit": "trials (whole trials resampled)",
+                  "bootstrap_seed": settings["seed"], "confidence_level": CI_LEVEL}
+    with open(out / "settings.json", "w", encoding="utf-8", newline="\n") as handle:
+        json.dump(everything, handle, indent=2)
+        handle.write("\n")
+
+
+def _curve_rows(by_strategy: dict[str, list[Trajectory]], curves: dict[str, Band], n: dict[str, np.ndarray],
+                kind: str) -> list[dict]:
+    return [{"curve": kind, "strategy": name, "experiment": k + 1, "n_contributing": int(n[name][k]),
+             "mean": band.estimate[k], **band.at(k).columns("mean")}
+            for name, band in curves.items() for k in range(len(band.estimate))]
+
+
+def _write_outcomes(by_strategy: dict[str, list[Trajectory]], out: Path, seed: int, label: str) -> None:
+    """Curves, targets, means and paired tests. Every table names its statistic (spec 2.7)."""
+    primary = {name: analyse.primary_curve(ts, seed=seed) for name, ts in by_strategy.items()}
+    reference, contributing = {}, {}
+    for name, ts in by_strategy.items():
+        reference[name], contributing[name] = analyse.reference_curve(ts, seed=seed)
+    everyone = {name: np.full(len(band.estimate), len(by_strategy[name])) for name, band in primary.items()}
+    _write(_curve_rows(by_strategy, primary, everyone, "primary: all trials, 39.2 C before the first active"),
+           out / "primary_curve.csv", label)
+    _write(_curve_rows(by_strategy, reference, contributing,
+                       "secondary, reference style: only trials that have found an active"),
+           out / "reference_curve.csv", label)
+    _write([{"strategy": name, "target_name": target_name,
+             **flat_row(analyse.target_summary(ts, target, seed=seed))}
+            for name, ts in by_strategy.items() for target_name, target in analyse.TARGETS.items()],
+           out / "targets.csv", label)
+    _write([flat_row(row) for statistic in (analyse.AUC, analyse.FINAL_BEST)
+            for row in analyse.strategy_means(by_strategy, statistic, seed=seed)], out / "strategy_means.csv", label)
     if len(by_strategy) > 1:
-        paired = analyse.paired_comparisons(by_strategy, seed=seed)
-        _write(pd.DataFrame([asdict(r) for r in paired]), out / "paired_tests.csv")
-    _write(pd.DataFrame([{"strategy": name, **analyse.fallback_summary(ts)} for name, ts in by_strategy.items()]),
-           out / "fallbacks.csv")
+        for statistic, name in ((analyse.AUC, "paired_primary_auc"), (analyse.FINAL_BEST, "paired_secondary_final")):
+            _write([flat_row(r) for r in analyse.paired_comparisons(by_strategy, statistic, seed=seed)],
+                   out / f"{name}.csv", label)
+        _write([flat_row(r) for target in analyse.TARGETS.values()
+                for r in analyse.mcnemar_comparisons(by_strategy, target, seed=seed)],
+               out / "paired_secondary_targets_mcnemar.csv", label)
+    plots.plot_primary_curves(primary, reference, contributing, out / "primary_curve.png", label=label)
 
-    summary, bound_rows, sigma_rows, lower_regressor, sigma_median = [], [], [], {}, {}
+
+def _write_diagnostics(by_strategy: dict[str, list[Trajectory]], out: Path, seed: int, label: str) -> None:
+    """Fallbacks, noise-bound fractions and predictive sigma (spec 2.3, 2.5)."""
+    _write([row for ts in by_strategy.values() for row in diagnostics.fallback_per_trial(ts)],
+           out / "fallbacks_per_trial.csv", label)
+    _write([{"strategy": name, **flat_row(e)} for name, ts in by_strategy.items()
+            for e in diagnostics.fallback_summary(ts, seed=seed)], out / "fallbacks.csv", label)
+    summary, bound_rows, sigma_rows, regressor_bound, sigma_bands = [], [], [], {}, {}
     for name, ts in by_strategy.items():
         for model in diagnostics.MODEL_NAMES:
-            n_fits = sum(r.model == model for t in ts for r in t.fits)
-            summary.append({"strategy": name, "model": model, "n_fits": n_fits,
-                            "fraction_noise_at_lower_bound": diagnostics.noise_lower_bound_fraction(ts, model),
-                            "convergence_warnings_caught": sum(r.convergence_warnings for t in ts
-                                                               for r in t.fits if r.model == model)})
-            fraction, fits = diagnostics.noise_lower_bound_by_round(ts, model)
+            share = diagnostics.noise_lower_bound_fraction(ts, model, seed=seed)
+            caught = sum(r.convergence_warnings for t in ts for r in t.fits if r.model == model)
+            summary.append({"strategy": name, "model": model, **flat_row(share),
+                            "convergence_warnings_caught": caught})
+            band, fits = diagnostics.noise_lower_bound_by_round(ts, model, seed=seed)
             bound_rows += [{"strategy": name, "model": model, "round": r, "n_fits": int(fits[r]),
-                            "fraction_noise_at_lower_bound": fraction[r]} for r in range(len(fits))]
+                            "fraction": band.estimate[r], **band.at(r).columns("fraction")} for r in range(len(fits))]
             if model == "regressor":
-                lower_regressor[name] = fraction
-        median, n_trials = diagnostics.median_sigma_by_round(ts)
-        sigma_median[name] = median
+                regressor_bound[name] = band
+        summary.append({"strategy": name, "model": "regressor",
+                        **flat_row(diagnostics.overall_median_sigma(ts, seed=seed))})
+        sigma, n_trials = diagnostics.median_sigma_by_round(ts, seed=seed)
+        sigma_bands[name] = sigma
         sigma_rows += [{"strategy": name, "round": r, "n_trials_with_regressor": int(n_trials[r]),
-                        "median_of_median_sigma": median[r]} for r in range(len(median))]
-    _write(pd.DataFrame(summary), out / "fit_summary.csv")
-    _write(pd.DataFrame(bound_rows), out / "noise_bound_by_round.csv")
-    _write(pd.DataFrame(sigma_rows), out / "sigma_by_round.csv")
-
-    plots.plot_primary_curves(curves, out / "primary_curve.png")
-    plots.plot_by_round(lower_regressor, out / "noise_lower_bound_by_round.png", ylabel="fraction of regressor fits",
+                        "median_sigma": sigma.estimate[r], **sigma.at(r).columns("median_sigma")}
+                       for r in range(len(n_trials))]
+    _write(summary, out / "fit_summary.csv", label)
+    _write(bound_rows, out / "noise_bound_by_round.csv", label)
+    _write(sigma_rows, out / "sigma_by_round.csv", label)
+    plots.plot_by_round(regressor_bound, out / "noise_lower_bound_by_round.png", label=label,
+                        ylabel="fraction of regressor fits",
                         title="GP regressor fits with noise_level at its lower bound (within 1%)")
-    plots.plot_by_round(sigma_median, out / "median_sigma_by_round.png", ylabel="predictive sigma (C)",
+    plots.plot_by_round(sigma_bands, out / "median_sigma_by_round.png", label=label,
+                        ylabel="predictive sigma (C)",
                         title="Median predictive sigma over candidates (median over trials)")
 
 
-def write_model_quality(study, features, out: Path) -> None:
+def write_simulation_results(by_strategy: dict[str, list[Trajectory]], out: Path, seed: int, label: str) -> None:
+    """Every CSV and figure of one simulation study."""
+    out.mkdir(parents=True, exist_ok=True)
+    _write([row for ts in by_strategy.values() for t in ts for row in _trajectory_rows(t)],
+           out / "trajectories.csv", label)
+    _write([{"strategy": t.strategy, "seed": t.seed, **asdict(record)}
+            for ts in by_strategy.values() for t in ts for record in t.fits], out / "fits.csv", label,
+           columns=["strategy", "seed", *diagnostics.FitRecord.__dataclass_fields__])
+    _write_outcomes(by_strategy, out, seed, label)
+    _write_diagnostics(by_strategy, out, seed, label)
+
+
+def write_model_quality(study: StudySet, features: np.ndarray, out: Path, label: str) -> None:
     tables = [evaluate_cv(features, study, "buffered_grouped_cv")]
     block_table, skipped = evaluate_block_holdout(features, study)
     tables += [block_table, evaluate_cv(features, study, "random_kfold")]
@@ -122,12 +181,11 @@ def write_model_quality(study, features, out: Path) -> None:
         handle.write("\n".join(skipped) + "\n")
     summaries = []
     for table in tables:
-        _write(pd.DataFrame([{"split": row.split, "model": row.model, "replicate": row.replicate, **row.metrics}
-                             for row in table.rows]), out / f"model_quality_{table.split}_by_replicate.csv")
-        summary = pd.DataFrame(table.summary())
-        summary["values"] = summary["values"].map(lambda v: " ".join(f"{x:.4g}" for x in v))
-        _write(summary, out / f"model_quality_{table.split}.csv")
-        summaries.append(summary)
-    headline = pd.concat(summaries)
+        _write([{"split": row.split, "model": row.model, "replicate": row.replicate, **row.metrics}
+                for row in table.rows], out / f"model_quality_{table.split}_by_replicate.csv", label)
+        summary = [{**row, "values": " ".join(f"{x:.4g}" for x in row["values"])} for row in table.summary()]
+        _write(summary, out / f"model_quality_{table.split}.csv", label)
+        summaries += summary
+    headline = pd.DataFrame(summaries)
     plots.plot_model_quality(headline[headline["metric"].isin(["balanced_accuracy", "auroc", "pearson_r"])],
                              out / "model_quality.png")
