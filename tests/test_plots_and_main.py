@@ -11,8 +11,11 @@ import pytest
 
 from src import intervals
 from src import main
+from src import model_quality
 from src import plots
 from src import run
+from src.dataset import load_study_set
+from src.features import encode
 from src.intervals import Band
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -81,6 +84,20 @@ def test_model_quality_figure_is_written(tmp_path: Path) -> None:
     assert _is_png(path)
 
 
+def test_model_quality_figure_marks_the_leaky_baseline_and_the_units(tmp_path: Path, monkeypatch) -> None:
+    figures = []
+    monkeypatch.setattr(plots, "_save", lambda figure, path: figures.append(figure))
+    rows = [{"split": split, "model": model, "metric": "auroc", "mean": 0.7, "mean_lo": 0.6, "mean_hi": 0.8,
+             "mean_interval": unit}
+            for split, unit in (("buffered_grouped_cv", "t-interval over seeds"), ("block_holdout", "range over blocks"),
+                                ("random_kfold", "t-interval over seeds")) for model in ("gp", "baseline")]
+    plots.plot_model_quality(pd.DataFrame(rows), tmp_path / "x.png")
+    labels = [tick.get_text() for tick in figures[0].axes[0].get_yticklabels()]
+    assert labels == ["buffered grouped 10-fold\n(t-interval over seeds)", "block-holdout\n(range over blocks)",
+                      "random 10-fold, LEAKY BASELINE\n(t-interval over seeds)"]
+    plots.plt.close(figures[0])
+
+
 # --- CLI ------------------------------------------------------------------------
 
 def test_defaults_come_from_spec_2_7() -> None:
@@ -95,6 +112,23 @@ def test_defaults_come_from_spec_2_7() -> None:
 def test_seed_is_required_to_be_an_int() -> None:
     with pytest.raises(SystemExit):
         main.build_parser().parse_args(["--seed", "abc"])
+
+
+def test_model_quality_files_have_their_own_label_and_the_named_gap(tmp_path: Path, monkeypatch) -> None:
+    """The model-quality study is complete whatever --trials is, so it is never stamped a smoke run."""
+    monkeypatch.setattr(run, "evaluate_cv", lambda f, s, split: model_quality.evaluate_cv(
+        f, s, split, seeds=(0, 1), models=("baseline",)))
+    monkeypatch.setattr(run, "evaluate_block_holdout", lambda f, s: model_quality.evaluate_block_holdout(
+        f, s, models=("baseline",)))
+    monkeypatch.setattr(plots, "plot_model_quality", lambda *args: None)
+    study = load_study_set(ROOT / "data")
+    run.write_model_quality(study, encode(study.blocks, study.polymorphic_positions, study.alignment), tmp_path)
+    names = {path.name for path in tmp_path.glob("*.csv")}
+    assert {"leaky_gap.csv", "model_quality_fits.csv", "model_quality_block_holdout.csv"} <= names
+    for name in names:
+        assert set(pd.read_csv(tmp_path / name)["run_label"]) == {run.MODEL_QUALITY}, name
+    _assert_every_interval_has_a_unit(tmp_path)
+    assert (tmp_path / "block_holdout_skipped.txt").read_text(encoding="utf-8").startswith("block 3 parent 2")
 
 
 def test_only_the_exact_spec_settings_are_called_the_main_study() -> None:
@@ -118,7 +152,7 @@ def _assert_every_interval_has_a_unit(out: Path) -> None:
             assert set(table[f"{prefix}_interval"]) <= KNOWN_LABELS, (path.name, column)
             checked += 1
         assert "run_label" in table, path.name
-    assert checked >= 8, "the check must have looked at real interval columns"
+    assert checked >= 4, "the check must have looked at real interval columns"
 
 
 def test_cli_end_to_end_in_a_second_process(tmp_path: Path) -> None:

@@ -34,6 +34,7 @@ from src.sensitivity import Comparison, SensitivityConfig
 from src.simulate import Trajectory, run_trial
 
 MAIN_STUDY, SMOKE_RUN = "main study", "SMOKE RUN, not a result"
+MODEL_QUALITY = "model-quality study, complete (seeds 0-9)"
 
 FLOAT_COLUMNS = ("t50", "best_t50", "median_sigma")
 
@@ -180,8 +181,12 @@ def write_simulation_results(by_strategy: dict[str, list[Trajectory]], out: Path
     _write_diagnostics(by_strategy, out, seed, label)
 
 
-def write_model_quality(study: StudySet, features: np.ndarray, out: Path, label: str) -> None:
-    """The three splits, the named leaky gap, and every model-quality fit (spec 2.1, 2.3)."""
+def write_model_quality(study: StudySet, features: np.ndarray, out: Path) -> None:
+    """The three splits, the named leaky gap, and every model-quality fit (spec 2.1, 2.3).
+
+    The study always runs in full, whatever --trials is, so it has its own label.
+    """
+    label = MODEL_QUALITY
     with threadpool_limits(limits=1):
         grouped = evaluate_cv(features, study, "buffered_grouped_cv")
         block_table, skipped = evaluate_block_holdout(features, study)

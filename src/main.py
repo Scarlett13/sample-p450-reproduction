@@ -93,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
     for name, trajectories in by_strategy.items():
         print(diagnostics.summary_line(name, trajectories, seed=args.seed), flush=True)
     if not args.skip_model_quality:
-        run.write_model_quality(study, features, args.out, label)
+        run.write_model_quality(study, features, args.out)
     return 0
 
 

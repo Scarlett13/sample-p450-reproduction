@@ -22,6 +22,8 @@ from src.intervals import Band  # noqa: E402
 
 STRATEGY_COLOURS = {"random": "#2a78d6", "ucb": "#eb6834", "ucb_positive": "#1baf7a", "expected_ucb": "#eda100"}
 MODEL_COLOURS = {"gp": "#2a78d6", "baseline": "#eb6834"}
+SPLIT_NAMES = {"buffered_grouped_cv": "buffered grouped 10-fold", "block_holdout": "block-holdout",
+               "random_kfold": "random 10-fold, LEAKY BASELINE"}
 TEXT, MUTED, GRID = "#0b0b0b", "#52514e", "#e4e3df"
 
 
@@ -134,7 +136,7 @@ def plot_model_quality(summary: pd.DataFrame, path: Path) -> None:
             y = np.arange(len(splits)) + offset
             axis.errorbar(rows["mean"], y, xerr=[rows["mean"] - rows["mean_lo"], rows["mean_hi"] - rows["mean"]],
                           fmt="o", markersize=6, color=colour, linewidth=2, capsize=0, label=model)
-        axis.set_yticks(np.arange(len(splits)), [f"{s}\n({units[s]})" for s in splits])
+        axis.set_yticks(np.arange(len(splits)), [f"{SPLIT_NAMES[s]}\n({units[s]})" for s in splits])
         _style(axis, metric, "", metric)
     np.atleast_1d(axes)[0].legend(frameon=False)
     figure.suptitle("Pooled out-of-fold metrics; bars = split-to-split variation, not a CI on accuracy",
