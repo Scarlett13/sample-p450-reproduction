@@ -187,3 +187,33 @@ def test_loader_refuses_a_wrong_soft_target_count(study: StudySet) -> None:
 
 def test_loader_accepts_the_real_labels(study: StudySet) -> None:
     dataset._check_labels(study.t50, study.active)
+
+
+def test_loader_refuses_a_wrong_median(study: StudySet) -> None:
+    """Values moved symmetrically about the mean: only the median check can fail."""
+    t50 = np.array(study.t50)
+    middle = np.flatnonzero(study.active & (t50 > 49.0) & (t50 < 51.0))
+    low, high = np.flatnonzero(study.active & (t50 > 40.0) & (t50 < 45.0)), middle
+    n = min(len(low), len(high))
+    t50[high[:n]] -= 1.5
+    t50[low[:n]] += 1.5
+    with pytest.raises(DataIntegrityError, match="median T50"):
+        dataset._check_labels(t50, study.active)
+
+
+def _alignment(study: StudySet) -> list:
+    return [(position, block, list(residues)) for position, block, residues in study.alignment]
+
+
+def test_loader_accepts_the_real_alignment(study: StudySet) -> None:
+    assert dataset._check_alignment(["a", "b", "c"], _alignment(study)) == study.polymorphic_positions
+
+
+@pytest.mark.parametrize(("name", "message"), [
+    ("N_CONSTANT_FEATURES", "constant one-hot columns"), ("N_POLYMORPHIC_FEATURES", "polymorphic one-hot columns")])
+def test_loader_asserts_the_259_487_split(study: StudySet, monkeypatch, name: str, message: str) -> None:
+    """The two counts follow from the others, so the assertion is checked by moving its expected value."""
+    assert (dataset.N_CONSTANT_FEATURES, dataset.N_POLYMORPHIC_FEATURES) == (259, 487)
+    monkeypatch.setattr(dataset, name, getattr(dataset, name) + 1)
+    with pytest.raises(DataIntegrityError, match=message):
+        dataset._check_alignment(["a", "b", "c"], _alignment(study))

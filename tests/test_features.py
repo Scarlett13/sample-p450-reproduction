@@ -69,28 +69,28 @@ def test_matches_reference_encoding(study: StudySet, features: np.ndarray) -> No
     assert np.array_equal(features, _reference_style_encoding(study))
 
 
-def test_signature_has_no_label_parameter() -> None:
+def _assert_signature_has_no_label_parameter(function) -> None:
     """Spec 2.6.2, first half: encode must not accept any label argument."""
     # What this test is: a smell test on parameter names, an early warning.
     # What it is not: a guarantee. A function could take a parameter called
     # 'alignment' and still be handed labels, and this check would pass.
-    # The real guarantees are the other half of 2.6.2
-    # (test_features_identical_after_label_shuffle below: features from the
-    # real dataset and from a label-shuffled copy must be bit-identical) and
+    # The real guarantees are the other half of 2.6.2 (below: features from
+    # the real dataset and from a label-shuffled copy are bit-identical) and
     # leakage test 1, test_selection_invariant_to_hidden_labels, in
     # tests/test_simulate.py. If those two pass, this check is only an early
     # warning. 'y' is matched as a whole word after splitting on '_', so that
     # 'polymorphic_positions' is not flagged; no parameter is renamed to
     # satisfy this test.
-    for name in inspect.signature(encode).parameters:
+    for name in inspect.signature(function).parameters:
         lowered = name.lower()
         assert "y" not in lowered.split("_"), f"parameter {name!r} looks like a label"
         for forbidden in FORBIDDEN_SUBSTRINGS:
             assert forbidden not in lowered, f"parameter {name!r} looks like a label"
 
 
-def test_features_identical_after_label_shuffle(study: StudySet, features: np.ndarray) -> None:
-    """Spec 2.6.2, second half: shuffled labels give a bit-identical matrix."""
+def test_features_are_label_independent(study: StudySet, features: np.ndarray) -> None:
+    """Spec 2.6.2: no label argument, and shuffled labels give a bit-identical matrix."""
+    _assert_signature_has_no_label_parameter(encode)
     rng = np.random.default_rng(seed=20261127)
     order = rng.permutation(len(study.names))
     shuffled = dataclasses.replace(study, active=study.active[order], t50=study.t50[order])

@@ -38,9 +38,12 @@ ACTIVE_PERCENT = 36
 T50_MIN = 39.2
 T50_MAX = 64.4
 T50_MEAN = 50.3
+T50_MEDIAN = 50.3  # spec section 1
 N_ALIGNMENT_POSITIONS = 466
 N_POLYMORPHIC = 207
 N_ONE_HOT_FEATURES = 746
+N_CONSTANT_FEATURES = 259  # spec section 1: 259 constant + 487 polymorphic
+N_POLYMORPHIC_FEATURES = 487
 N_BLOCKS = 8
 N_PARENTS = 3
 COMBINATORIAL_SPACE = 6561
@@ -155,6 +158,9 @@ def _check_alignment(parent_names: list[str], rows: list[tuple[int, int, list[st
     # 259 non-polymorphic ones (ref: load_data.py L84-89).
     residue_count = sum(len(set(residues)) for _, _, residues in rows)
     _check(residue_count, N_ONE_HOT_FEATURES, "distinct (position, residue) pairs")
+    constant = sum(1 for _, _, residues in rows if len(set(residues)) == 1)
+    _check(constant, N_CONSTANT_FEATURES, "constant one-hot columns")
+    _check(residue_count - constant, N_POLYMORPHIC_FEATURES, "polymorphic one-hot columns")
     return polymorphic
 
 
@@ -170,6 +176,7 @@ def _check_labels(t50: np.ndarray, active: np.ndarray) -> None:
     _check_close(float(measured.min()), T50_MIN, 0.05, "minimum T50")
     _check_close(float(measured.max()), T50_MAX, 0.05, "maximum T50")
     _check_close(float(measured.mean()), T50_MEAN, 0.05, "mean T50")
+    _check_close(float(np.median(measured)), T50_MEDIAN, 0.05, "median T50")
 
     # The targets are the fixed constants; the formula only confirms the comment.
     formula = float(measured.min() + 0.9 * (measured.max() - measured.min()))
