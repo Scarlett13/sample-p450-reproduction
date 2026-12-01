@@ -10,11 +10,11 @@ it yields one component of 428 rows, at <= 2 a single component of all 518.
 Both are unusable.
 
 Complete linkage on this data has many tied distances, so the cluster count
-depends on row order: across random row orders it runs from 191 to 208. With
-the name-sorted rows of StudySet it is 198. The often-quoted 196 comes from
-the reference's row order, which sorts actives by T50 and so depends on
-labels. We therefore hard-assert only the largest cluster size (<= 5),
-sanity-check the count against [190, 210], and log the exact value.
+depends on row order: over 1,000 random row orders it runs from 188 to 212.
+With the name-sorted rows of StudySet it is 198. The often-quoted 196 comes
+from the reference's row order, which sorts actives by T50 and so depends on
+labels. We therefore hard-assert only the largest cluster size (<= 5), check
+the count against [185, 215] to catch a library change, and log the exact value.
 
 Clustering alone does not give a train-test distance >= 2 (spec 2.1 asks for
 it): two rows in different clusters can still differ at a single block. So
@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 
 CLUSTER_CUT = 2
 MAX_CLUSTER_SIZE = 5
-CLUSTER_COUNT_RANGE = (190, 210)
+CLUSTER_COUNT_RANGE = (185, 215)
 MIN_TRAIN_TEST_DISTANCE = 2
 BUFFERED_SHARE_RANGE = (0.05, 0.30)  # for 10 folds the observed share is 6.6-16.8%
 
@@ -70,7 +70,7 @@ def complete_linkage_groups(blocks: np.ndarray) -> np.ndarray:
     """Cluster rows by complete linkage cut at distance <= 2 (spec 2.1a).
 
     Returns one integer group label per row. Raises if any cluster has more
-    than 5 rows or the cluster count falls outside [190, 210].
+    than 5 rows or the cluster count falls outside [185, 215].
     """
     blocks = _check_blocks(blocks)
     distances = _pairwise_distances(blocks, blocks).astype(np.float64)

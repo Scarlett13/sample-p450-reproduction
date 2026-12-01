@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from src import dataset
 from src.dataset import (
     ALIGNMENT_FILE,
     FUNCTION_FILE,
@@ -158,3 +159,31 @@ def test_integrity_gate_rejects_wrong_count(tmp_path: Path) -> None:
 
     with pytest.raises(DataIntegrityError, match=r"expected 518, got 517"):
         load_study_set(tmp_path)
+
+
+# --- the loader itself refuses a data set with the wrong target counts (spec 2.7) ---
+
+def _labels_with_one_t50_changed(study: StudySet, rank: int, new_value: float) -> np.ndarray:
+    """A T50 copy with the rank-th highest value changed (0 = the highest)."""
+    t50 = np.array(study.t50)
+    order = np.argsort(np.where(np.isnan(t50), -np.inf, t50))[::-1]
+    t50[order[rank]] = new_value
+    return t50
+
+
+def test_loader_refuses_a_wrong_paper_target_count(study: StudySet) -> None:
+    """One of the 3 drops below 61.88 but stays above 58.80: only the paper check can fail."""
+    t50 = _labels_with_one_t50_changed(study, rank=2, new_value=61.0)
+    with pytest.raises(DataIntegrityError, match=r"TARGET_PAPER: expected 3, got 2"):
+        dataset._check_labels(t50, study.active)
+
+
+def test_loader_refuses_a_wrong_soft_target_count(study: StudySet) -> None:
+    """One of the 10 drops below 58.80; the 3 above 61.88 are untouched."""
+    t50 = _labels_with_one_t50_changed(study, rank=9, new_value=58.0)
+    with pytest.raises(DataIntegrityError, match=r"TARGET_SOFT: expected 10, got 9"):
+        dataset._check_labels(t50, study.active)
+
+
+def test_loader_accepts_the_real_labels(study: StudySet) -> None:
+    dataset._check_labels(study.t50, study.active)

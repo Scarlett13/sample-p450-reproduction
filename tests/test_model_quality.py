@@ -1,5 +1,7 @@
 """Tests for src/model_quality.py: pooled out-of-fold metrics (spec 2.1, 4)."""
 
+import dataclasses
+import logging
 from pathlib import Path
 
 import numpy as np
@@ -181,3 +183,22 @@ def test_block_holdout_pools_per_block_and_lists_skips(study, features) -> None:
     n_rows = {row.replicate: row.metrics["n_rows"] for row in table.rows}
     # every block's three parent holdouts partition the 518; block 3 loses parent 2's 2 rows
     assert n_rows == {f"block {b}": (516 if b == 3 else 518) for b in range(8)}
+
+
+@pytest.mark.parametrize(("n_actives_left", "excluded"), [(4, True), (5, False)])
+def test_holdout_under_five_actives_is_excluded_listed_and_logged(
+        study, features, caplog, n_actives_left: int, excluded: bool) -> None:
+    """Spec 2.1: a holdout with fewer than 5 actives is excluded, never silently."""
+    held = np.flatnonzero(study.blocks[:, 0] == 1)  # block 0 / parent 1: 65 rows
+    active = np.array(study.active)
+    active[held] = False
+    active[held[:n_actives_left]] = True
+    t50 = np.where(active, np.where(np.isnan(study.t50), 50.0, study.t50), np.nan)
+    few = dataclasses.replace(study, active=active, t50=t50)
+    with caplog.at_level(logging.WARNING):
+        table, skipped = evaluate_block_holdout(features, few, models=("baseline",))
+    message = f"block 0 parent 1: {n_actives_left} actives, fewer than 5"
+    assert (message in skipped) is excluded
+    assert any(message in record.getMessage() for record in caplog.records) is excluded
+    n_rows = {row.replicate: row.metrics["n_rows"] for row in table.rows}
+    assert n_rows["block 0"] == (518 - len(held) if excluded else 518)

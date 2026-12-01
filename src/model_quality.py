@@ -21,6 +21,7 @@ metrics use active test rows only (spec 4).
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -32,6 +33,8 @@ from src.acquisition import POSITIVE_THRESHOLD
 from src.dataset import StudySet
 from src.models import fit_classifier, fit_logistic_baseline, fit_regressor, fit_ridge_baseline
 from src.splits import block_holdout, buffered_grouped_cv, random_kfold
+
+logger = logging.getLogger(__name__)
 
 CV_SEEDS = tuple(range(10))
 MIN_HOLDOUT_TEST = 20
@@ -182,6 +185,7 @@ def evaluate_block_holdout(
                 skipped.append(f"block {block} parent {parent}: {len(test)} test rows, fewer than {MIN_HOLDOUT_TEST}")
             elif n_active < MIN_HOLDOUT_ACTIVES:
                 skipped.append(f"block {block} parent {parent}: {n_active} actives, fewer than {MIN_HOLDOUT_ACTIVES}")
+                logger.warning("skipping %s", skipped[-1])
             else:
                 folds.append((train, test))
         tested = np.concatenate([test for _, test in folds])

@@ -236,3 +236,14 @@ def test_fallback_summary_by_hand() -> None:
     assert summary["NO_ACTIVE_YET_fraction_of_trials"] == 0.5
     assert summary["EMPTY_POSITIVE_SET_rounds_per_trial"] == 0.5
     assert summary["ALL_ACTIVE_rounds_per_trial"] == 0.0
+
+
+def test_four_strategies_give_exactly_the_six_pairs() -> None:
+    """Spec 2.7: all 6 pairs are tested, none skipped and none repeated."""
+    by_strategy = {name: [make_trajectory([40.0 + s + k] * 4, seed=s, strategy=name) for s in range(6)]
+                   for k, name in enumerate(["random", "ucb", "ucb_positive", "expected_ucb"])}
+    pairs = [(r.strategy_a, r.strategy_b) for r in paired_comparisons(by_strategy, seed=0, n_resamples=100)]
+    assert pairs == [
+        ("random", "ucb"), ("random", "ucb_positive"), ("random", "expected_ucb"),
+        ("ucb", "ucb_positive"), ("ucb", "expected_ucb"), ("ucb_positive", "expected_ucb"),
+    ]

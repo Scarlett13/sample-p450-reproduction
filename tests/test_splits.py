@@ -40,7 +40,7 @@ def test_cluster_count_and_max_size(blocks: np.ndarray) -> None:
     groups = complete_linkage_groups(blocks)
     sizes = np.bincount(groups)
     sizes = sizes[sizes > 0]
-    assert 190 <= len(sizes) <= 210
+    assert 185 <= len(sizes) <= 215
     assert sizes.max() <= 5
 
 
@@ -161,3 +161,34 @@ def test_no_function_takes_labels() -> None:
             lowered = name.lower()
             assert "y" not in lowered.split("_"), f"{function.__name__}({name})"
             assert not any(word in lowered for word in ("label", "active", "t50")), f"{function.__name__}({name})"
+
+
+# --- the buffer tripwire (spec 2.1): logged for every fold, raises outside 5-30% ---
+
+def test_tripwire_range_is_five_to_thirty_percent() -> None:
+    assert splits.BUFFERED_SHARE_RANGE == (0.05, 0.30)
+
+
+@pytest.mark.parametrize("n_folds", [2, 100])
+def test_tripwire_raises_outside_the_range(blocks: np.ndarray, n_folds: int) -> None:
+    """Real folds that breach it: 2 folds buffer out too much, 100 folds too little."""
+    with pytest.raises(ValueError, match=r"buffered-out share expected 5%-30%"):
+        buffered_grouped_cv(blocks, n_folds=n_folds, seed=0)
+
+
+def test_buffered_share_is_logged_for_every_fold(blocks: np.ndarray, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.INFO, logger=splits.__name__):
+        folds = buffered_grouped_cv(blocks, seed=0)
+    lines = [r.getMessage() for r in caplog.records if "buffered out" in r.getMessage()]
+    assert len(lines) == 10
+    for number, (line, (train_idx, test_idx, n_out)) in enumerate(zip(lines, folds, strict=True)):
+        share = 100 * n_out / (N_ROWS - len(test_idx))
+        assert line == (f"fold {number}: {len(test_idx)} test, {len(train_idx)} train kept, "
+                        f"{n_out} buffered out ({share:.1f}% of train)")
+
+
+# --- cluster-count band (spec 2.1) ------------------------------------------------
+
+def test_cluster_band_and_count_in_our_row_order(blocks: np.ndarray) -> None:
+    assert splits.CLUSTER_COUNT_RANGE == (185, 215)
+    assert len(np.unique(complete_linkage_groups(blocks))) == 198
