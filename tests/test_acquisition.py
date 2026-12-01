@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 from scipy.stats import chisquare
 
-from acquisition import (
+from src.acquisition import (
     BETA,
     STRATEGIES,
     select_expected_ucb,
@@ -22,7 +22,7 @@ from acquisition import (
     select_ucb,
     select_ucb_positive,
 )
-from models import Fallback, FallbackLog
+from src.models import Fallback, FallbackLog
 
 # Shared 5-candidate example.
 #   index:    0     1     2     3     4

@@ -7,9 +7,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-import splits
-from dataset import load_study_set
-from splits import (
+from src import splits
+from src.dataset import load_study_set
+from src.splits import (
     block_holdout,
     buffered_grouped_cv,
     complete_linkage_groups,

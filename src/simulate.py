@@ -30,9 +30,10 @@ from typing import NamedTuple
 
 import numpy as np
 
-from acquisition import STRATEGIES, uniform_choice
-from dataset import StudySet
-from models import Fallback, FallbackLog, fit_round
+from src.acquisition import STRATEGIES, uniform_choice
+from src.dataset import StudySet
+from src.diagnostics import FitLog, FitRecord
+from src.models import Fallback, FallbackLog, fit_round
 
 N_INIT = 1  # main study (decided with the user); sensitivity uses 3, 5, 10, 15
 STRATEGIES_USING_P = ("ucb_positive", "expected_ucb")
@@ -113,6 +114,8 @@ class Trajectory:
     best_t50: np.ndarray  # best active T50 so far, nan before the first active
     is_initial: np.ndarray  # True for the random initial draw
     fallback: tuple[Fallback | None, ...]  # the fallback that fired, if any
+    fits: tuple[FitRecord, ...]  # every GP fit, with its fitted kernel values
+    median_sigma: np.ndarray  # median predictive sigma over candidates; nan if no regressor
 
     def rounds_to_first_active(self) -> int | None:
         """Rounds before the first active row was found; None if never."""
@@ -125,17 +128,18 @@ class Trajectory:
     def fingerprint(self) -> str:
         """SHA-256 over every recorded value, for bit-identity checks."""
         digest = hashlib.sha256()
-        for array in (self.chosen, self.active, self.t50, self.best_t50, self.is_initial):
+        for array in (self.chosen, self.active, self.t50, self.best_t50, self.is_initial, self.median_sigma):
             digest.update(np.ascontiguousarray(array).tobytes())
         digest.update(",".join(f.name if f else "-" for f in self.fallback).encode("utf-8"))
+        digest.update(repr(self.fits).encode("utf-8"))
         return digest.hexdigest()
 
 
 def _choose_next(
     features: np.ndarray, revealed: RevealedSet, strategy: str,
-    rng: np.random.Generator, round_number: int, log: FallbackLog,
+    rng: np.random.Generator, round_number: int, log: FallbackLog, fit_log: FitLog,
 ) -> int:
-    """Choose the next index from revealed data only (spec 2.4, 2.5)."""
+    """Choose the next index from revealed data only (spec 2.4, 2.5); record GP fits in fit_log."""
     candidates = revealed.unrevealed()
     n = len(candidates)
     if strategy == "random":
@@ -145,9 +149,11 @@ def _choose_next(
     revealed_indices = revealed.indices()
     models = fit_round(features[revealed_indices], revealed.active(), revealed.t50(),
                        round_number, log, with_classifier=uses_p)
+    fit_log.record_round(round_number, models, len(revealed_indices), int(revealed.active().sum()))
     if models.regressor is None:  # NO_ACTIVE_YET: select uniformly at random
         return int(candidates[uniform_choice(n, rng)])
     mu, sigma = models.regressor.predict(features[candidates], return_std=True)
+    fit_log.record_sigma(round_number, sigma)
     p = models.classifier.predict_proba(features[candidates])[:, 1] if uses_p else np.ones(n)
     return int(candidates[STRATEGIES[strategy](mu, sigma, p, rng, log=log, round_number=round_number)])
 
@@ -160,12 +166,12 @@ def _run_with_hidden_measurements(
     initial = np.random.default_rng(initial_stream).choice(len(features), size=n_init, replace=False)
     rng = np.random.default_rng(selection_stream)
     revealed = RevealedSet(len(features))
-    log = FallbackLog()
+    log, fit_log = FallbackLog(), FitLog()
     for round_number in range(budget):
         if round_number < n_init:
             index = int(initial[round_number])
         else:
-            index = _choose_next(features, revealed, strategy, rng, round_number, log)
+            index = _choose_next(features, revealed, strategy, rng, round_number, log, fit_log)
         revealed.add(index, hidden.reveal(index))
 
     fallbacks: list[Fallback | None] = [None] * budget
@@ -175,7 +181,8 @@ def _run_with_hidden_measurements(
     active, t50 = revealed.active(), revealed.t50()
     best_t50 = np.fmax.accumulate(np.where(active, t50, np.nan))
     return Trajectory(strategy, seed, budget, n_init, revealed.indices(), active, t50, best_t50,
-                      np.arange(budget) < n_init, tuple(fallbacks))
+                      np.arange(budget) < n_init, tuple(fallbacks), tuple(fit_log.records),
+                      fit_log.median_sigma_array(budget))
 
 
 def run_trial(

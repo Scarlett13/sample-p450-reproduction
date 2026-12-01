@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from dataset import (
+from src.dataset import (
     ALIGNMENT_FILE,
     FUNCTION_FILE,
     TARGET_PAPER,

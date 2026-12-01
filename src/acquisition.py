@@ -32,7 +32,7 @@ from collections.abc import Callable
 
 import numpy as np
 
-from models import Fallback, FallbackLog
+from src.models import Fallback, FallbackLog
 
 BETA = 2.0  # ref: trial_types.py L101 (u + 2*d)
 POSITIVE_THRESHOLD = 0.5  # ref: trial_types.py L237

@@ -6,10 +6,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-import models
-from dataset import load_study_set
-from features import encode
-from models import (
+from src import models
+from src.dataset import load_study_set
+from src.features import encode
+from src.models import (
     AllActiveClassifier,
     Fallback,
     FallbackLog,

@@ -12,7 +12,10 @@ only that training data, never a test fold and never a hidden measurement.
 settings and never select them by held-out performance: no grid search, no
 cross-validated selection. There are no random restarts, so refitting the
 same rows is bit-identical. Fitted values are logged (DEBUG) on every GP fit
-and readable with fitted_kernel_params (spec 2.3).
+and readable with fitted_kernel_params (spec 2.3). The ConvergenceWarnings a
+fit raises (noise_level on its bound) are caught around that one fit and kept
+on the model (convergence_warnings): counted and reported, never filtered
+globally, and the bounds are never widened.
 
 Spec 2.3's fallbacks are named in Fallback:
 - NO_ACTIVE_YET: no active revealed, so no regressor; the loop picks at random.
@@ -26,10 +29,12 @@ An all-inactive classifier fit raises NoActiveError (see _fit_binary).
 from __future__ import annotations
 
 import logging
+import warnings
 from dataclasses import dataclass, field
 from enum import Enum
 
 import numpy as np
+from sklearn.exceptions import ConvergenceWarning
 from sklearn.gaussian_process import GaussianProcessClassifier, GaussianProcessRegressor
 from sklearn.gaussian_process.kernels import DotProduct, Kernel, WhiteKernel
 from sklearn.linear_model import LogisticRegression, Ridge
@@ -119,6 +124,26 @@ def _log_fit(name: str, model, n_rows: int) -> None:
     )
 
 
+def _fit_recording_warnings(model, features: np.ndarray, targets: np.ndarray):
+    """Fit model; keep this fit's ConvergenceWarnings on it, re-emit any other warning."""
+    with warnings.catch_warnings(record=True) as caught:  # scoped to this one fit
+        warnings.simplefilter("always")
+        model.fit(features, targets)
+    kept = []
+    for warning in caught:
+        if issubclass(warning.category, ConvergenceWarning):
+            kept.append(str(warning.message))
+        else:
+            warnings.warn_explicit(warning.message, warning.category, warning.filename, warning.lineno)
+    model.convergence_warnings_ = tuple(kept)
+    return model
+
+
+def convergence_warnings(model) -> tuple[str, ...]:
+    """The ConvergenceWarning messages raised while fitting model."""
+    return model.convergence_warnings_
+
+
 def _binary_labels(labels: np.ndarray) -> np.ndarray:
     labels = np.asarray(labels)
     if not np.isin(labels, (0, 1)).all():
@@ -138,7 +163,7 @@ def _fit_binary(model, features: np.ndarray, labels: np.ndarray):
         )
     if labels.all():
         return AllActiveClassifier()
-    return model.fit(features, labels)
+    return _fit_recording_warnings(model, features, labels)
 
 
 def fit_classifier(features: np.ndarray, labels: np.ndarray) -> GaussianProcessClassifier | AllActiveClassifier:
@@ -168,7 +193,7 @@ def _check_t50(features: np.ndarray, t50: np.ndarray) -> np.ndarray:
 def fit_regressor(features: np.ndarray, t50: np.ndarray) -> GaussianProcessRegressor:
     """Model B (spec 2.2): GP regressor of T50 on revealed active sequences."""
     t50 = _check_t50(features, t50)
-    model = GaussianProcessRegressor(kernel=make_kernel()).fit(features, t50)
+    model = _fit_recording_warnings(GaussianProcessRegressor(kernel=make_kernel()), features, t50)
     _log_fit("GP regressor", model, len(t50))
     return model
 

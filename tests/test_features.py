@@ -11,12 +11,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from dataset import DataIntegrityError, StudySet, load_study_set
-from features import encode
+from src.dataset import DataIntegrityError, StudySet, load_study_set
+from src.features import encode
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
-SRC_DIR = ROOT / "src"
 FORBIDDEN_SUBSTRINGS = ("label", "active", "t50")
 
 
@@ -107,8 +106,8 @@ def test_column_order_identical_across_processes(features: np.ndarray) -> None:
         "import hashlib, sys\n"
         "from pathlib import Path\n"
         "sys.path.insert(0, sys.argv[1])\n"
-        "from dataset import load_study_set\n"
-        "from features import encode\n"
+        "from src.dataset import load_study_set\n"
+        "from src.features import encode\n"
         "s = load_study_set(Path(sys.argv[2]))\n"
         "x = encode(s.blocks, s.polymorphic_positions, s.alignment)\n"
         "print(hashlib.sha256(x.tobytes()).hexdigest())\n"
@@ -117,7 +116,7 @@ def test_column_order_identical_across_processes(features: np.ndarray) -> None:
     for hash_seed in ("1", "2"):
         env = dict(os.environ, PYTHONHASHSEED=hash_seed)
         result = subprocess.run(
-            [sys.executable, "-c", code, str(SRC_DIR), str(DATA_DIR)],
+            [sys.executable, "-c", code, str(ROOT), str(DATA_DIR)],
             capture_output=True, text=True, encoding="utf-8", env=env, check=True,
         )
         assert result.stdout.strip() == expected, f"columns differ with PYTHONHASHSEED={hash_seed}"

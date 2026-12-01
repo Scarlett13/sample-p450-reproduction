@@ -16,16 +16,15 @@ import numpy as np
 import pytest
 from sklearn.gaussian_process import GaussianProcessClassifier, GaussianProcessRegressor
 
-import simulate
-from dataset import StudySet, load_study_set
-from features import encode
-from models import Fallback
-from simulate import N_INIT, HiddenMeasurements, Trajectory, run_trial
-from splits import buffered_grouped_cv, complete_linkage_groups
+from src import simulate
+from src.dataset import StudySet, load_study_set
+from src.features import encode
+from src.models import Fallback
+from src.simulate import N_INIT, HiddenMeasurements, Trajectory, run_trial
+from src.splits import buffered_grouped_cv, complete_linkage_groups
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
-SRC_DIR = ROOT / "src"
 STRATEGY_NAMES = ["random", "ucb", "ucb_positive", "expected_ucb"]
 MODEL_STRATEGIES = ["ucb", "ucb_positive", "expected_ucb"]
 
@@ -93,7 +92,7 @@ def test_invariance_test_catches_a_leaking_selector(study, features, monkeypatch
     """Negative control: a selector that reads hidden T50 must be caught."""
     current = {}
 
-    def cheating_choose_next(features, revealed, strategy, rng, round_number, log):
+    def cheating_choose_next(features, revealed, strategy, rng, round_number, log, fit_log):
         candidates = revealed.unrevealed()
         hidden_t50 = np.nan_to_num(current["study"].t50[candidates], nan=-np.inf)
         return int(candidates[np.argmax(hidden_t50)])
@@ -164,9 +163,9 @@ SUBPROCESS_CODE = """
 import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
-from dataset import load_study_set
-from features import encode
-from simulate import run_trial
+from src.dataset import load_study_set
+from src.features import encode
+from src.simulate import run_trial
 study = load_study_set(Path(sys.argv[2]))
 features = encode(study.blocks, study.polymorphic_positions, study.alignment)
 for strategy in sys.argv[5:]:
@@ -188,7 +187,7 @@ def test_reproducible(study, features) -> None:
 
     env = dict(os.environ, PYTHONHASHSEED="12345")
     result = subprocess.run(
-        [sys.executable, "-c", SUBPROCESS_CODE, str(SRC_DIR), str(DATA_DIR), str(BUDGET), str(TRIAL_SEED),
+        [sys.executable, "-c", SUBPROCESS_CODE, str(ROOT), str(DATA_DIR), str(BUDGET), str(TRIAL_SEED),
          *STRATEGY_NAMES],
         capture_output=True, text=True, encoding="utf-8", env=env, check=True,
     )

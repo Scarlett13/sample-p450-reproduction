@@ -22,7 +22,7 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from dataset import N_BLOCKS, N_ONE_HOT_FEATURES, N_PARENTS, DataIntegrityError
+from src.dataset import N_BLOCKS, N_ONE_HOT_FEATURES, N_PARENTS, DataIntegrityError
 
 AlignmentRow = tuple[int, int, Sequence[str]]
 
