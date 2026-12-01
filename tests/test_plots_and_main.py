@@ -117,7 +117,7 @@ def test_seed_is_required_to_be_an_int() -> None:
 def test_model_quality_files_have_their_own_label_and_the_named_gap(tmp_path: Path, monkeypatch) -> None:
     """The model-quality study is complete whatever --trials is, so it is never stamped a smoke run."""
     monkeypatch.setattr(run, "evaluate_cv", lambda f, s, split: model_quality.evaluate_cv(
-        f, s, split, seeds=(0, 1), models=("baseline",)))
+        f, s, split, seeds=(0, 1, 2), models=("baseline",)))
     monkeypatch.setattr(run, "evaluate_block_holdout", lambda f, s: model_quality.evaluate_block_holdout(
         f, s, models=("baseline",)))
     monkeypatch.setattr(plots, "plot_model_quality", lambda *args: None)
