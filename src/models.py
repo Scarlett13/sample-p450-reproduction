@@ -140,8 +140,8 @@ def _fit_recording_warnings(model, features: np.ndarray, targets: np.ndarray):
 
 
 def convergence_warnings(model) -> tuple[str, ...]:
-    """The ConvergenceWarning messages raised while fitting model."""
-    return model.convergence_warnings_
+    """The ConvergenceWarning messages raised while fitting model; none if it cannot raise any."""
+    return getattr(model, "convergence_warnings_", ())
 
 
 def _binary_labels(labels: np.ndarray) -> np.ndarray:

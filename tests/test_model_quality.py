@@ -9,18 +9,23 @@ import pytest
 from scipy import stats
 
 from src import model_quality
+from src import splits
 from src.dataset import load_study_set
 from src.features import encode
 from src.model_quality import (
     CV_SEEDS,
+    GAP_METRICS,
     INTERVAL_NOTE,
+    LEAKY_GAP,
     MetricRow,
     MetricTable,
     classification_metrics,
     evaluate_block_holdout,
     evaluate_cv,
+    leaky_gap,
     pooled_metrics,
     pooled_predictions,
+    rate_intervals,
     regression_metrics,
 )
 
@@ -144,8 +149,8 @@ def test_seed_summary_is_a_t_interval_labelled_as_split_variation() -> None:
     # mean 2, sd 1, n 3: half-width t(0.975, 2) / sqrt(3)
     half = stats.t.ppf(0.975, 2) / np.sqrt(3)
     assert summary["mean"] == 2.0
-    assert summary["low"] == pytest.approx(2 - half) and summary["high"] == pytest.approx(2 + half)
-    assert summary["interval"] == "t-interval over seeds"
+    assert summary["mean_lo"] == pytest.approx(2 - half) and summary["mean_hi"] == pytest.approx(2 + half)
+    assert summary["mean_interval"] == "t-interval over seeds"
     assert summary["note"] == INTERVAL_NOTE
     assert "NOT sampling variation of the 518" in INTERVAL_NOTE
 
@@ -155,8 +160,8 @@ def test_block_summary_is_a_range_with_all_values() -> None:
     table = MetricTable("block_holdout", tuple(_row("block_holdout", f"block {b}", v)
                                                for b, v in enumerate(values)))
     (summary,) = table.summary()
-    assert summary["interval"] == "min-max over the 8 blocks (not a CI)"
-    assert (summary["low"], summary["high"]) == (0.5, 0.9)
+    assert summary["mean_interval"] == "range over blocks"
+    assert (summary["mean_lo"], summary["mean_hi"]) == (0.5, 0.9)
     assert summary["values"] == values
 
 
@@ -202,3 +207,112 @@ def test_holdout_under_five_actives_is_excluded_listed_and_logged(
     assert any(message in record.getMessage() for record in caplog.records) is excluded
     n_rows = {row.replicate: row.metrics["n_rows"] for row in table.rows}
     assert n_rows["block 0"] == (518 - len(held) if excluded else 518)
+
+
+# --- Wilson per replicate row, never merged with the split-to-split interval (spec 4) ---
+
+def test_rate_intervals_come_from_the_rows_own_counts() -> None:
+    m = classification_metrics(ACTIVE, P_ACTIVE)  # TP 2, FN 1, FP 1, TN 2
+    rates = rate_intervals(m)
+    for name, successes, n in (("accuracy", 4, 6), ("precision", 2, 3), ("recall", 2, 3)):
+        expected = stats.binomtest(successes, n).proportion_ci(0.95, method="wilson")
+        assert (rates[name].lo, rates[name].hi) == pytest.approx((expected.low, expected.high)), name
+        assert rates[name].label == "Wilson over sequences"
+
+
+def test_wilson_is_on_replicate_rows_and_t_on_the_summary_only(study, features) -> None:
+    table = evaluate_cv(features, study, "buffered_grouped_cv", seeds=(0, 1), models=("baseline",))
+    for row in table.replicate_rows():
+        assert row["accuracy_interval"] == "Wilson over sequences"
+        assert "sequence sampling" in row["wilson_note"]
+        assert "balanced_accuracy_interval" not in row and "auroc_interval" not in row
+    for row in table.summary():
+        assert row["mean_interval"] == "t-interval over seeds" and "split-to-split" in row["note"]
+        assert not any("Wilson" in str(value) for value in row.values())
+
+
+# --- the leaky gap is a named result (spec 2.1) --------------------------------------
+
+def _gap_table(split: str, values: list[float]) -> MetricTable:
+    return MetricTable(split, tuple(MetricRow(split, "gp", f"seed {s}", {m: v for m in GAP_METRICS})
+                                    for s, v in enumerate(values)))
+
+
+def test_leaky_gap_by_hand() -> None:
+    leaky, grouped = [0.90, 0.92, 0.94], [0.80, 0.81, 0.85]
+    rows = leaky_gap(_gap_table("random_kfold", leaky), _gap_table("buffered_grouped_cv", grouped))
+    assert [r["metric"] for r in rows] == list(GAP_METRICS)
+    assert GAP_METRICS == ("balanced_accuracy", "auroc", "mae", "rmse", "pearson_r", "spearman_rho")
+    expected = stats.ttest_ind(leaky, grouped, equal_var=False).confidence_interval(0.95)
+    for row in rows:
+        assert row["result"] == LEAKY_GAP
+        assert row["gap"] == pytest.approx(0.92 - 0.82)  # random minus grouped
+        assert (row["gap_lo"], row["gap_hi"]) == pytest.approx((expected.low, expected.high))
+        assert row["gap_interval"] == "Welch t-interval over seeds"
+
+
+def test_leaky_gap_rejects_swapped_or_wrong_tables() -> None:
+    random_table, grouped = _gap_table("random_kfold", [0.9, 0.8]), _gap_table("buffered_grouped_cv", [0.8, 0.7])
+    for pair in ((grouped, random_table), (random_table, random_table),
+                 (random_table, _gap_table("block_holdout", [0.8, 0.7]))):
+        with pytest.raises(ValueError, match="leaky_gap"):
+            leaky_gap(*pair)
+
+
+# --- every model-quality fit is recorded, logged at INFO and its warnings counted (spec 2.3) ---
+
+def test_every_fit_is_recorded_and_logged_at_info(study, features, caplog) -> None:
+    folds = [(f.train_idx, f.test_idx) for f in splits.buffered_grouped_cv(study.blocks, seed=0)][:2]
+    fits: list[dict] = []
+    with caplog.at_level(logging.INFO, logger=model_quality.__name__):
+        for model in ("gp", "baseline"):
+            pooled_predictions(features, study.active, study.t50, folds, model, split="buffered_grouped_cv",
+                               replicate="seed 0", fits=fits)
+    assert [(f["model_set"], f["fold"], f["model"]) for f in fits] == [
+        (s, k, m) for s in ("gp", "baseline") for k in (0, 1) for m in ("classifier", "regressor")]
+    for fit in fits:
+        assert np.isnan(fit["sigma_0"]) == (fit["model_set"] == "baseline")
+        assert fit["n_train"] == len(folds[fit["fold"]][0])
+    lines = [r for r in caplog.records if r.getMessage().startswith("model-quality fit")]
+    assert len(lines) == 8 and {r.levelno for r in lines} == {logging.INFO}
+
+
+def test_convergence_warnings_of_every_model_are_counted(monkeypatch) -> None:
+    class Warned(_FakeRegressor):
+        convergence_warnings_ = ("stopped early", "noise at bound")
+
+    class WarnedClassifier(_FakeClassifier):
+        convergence_warnings_ = ("stopped early",)
+
+    monkeypatch.setitem(model_quality.MODELS, "fake", (lambda f, y: WarnedClassifier(len(y)), lambda f, t: Warned()))
+    fits: list[dict] = []
+    pooled_predictions(np.zeros((6, 1)), ACTIVE, T50_TRUE, [(np.arange(4), np.array([4, 5]))], "fake", fits=fits)
+    assert [f["convergence_warnings"] for f in fits] == [1, 2]
+
+
+def test_evaluations_carry_all_their_fits(study, features) -> None:
+    table = evaluate_cv(features, study, "random_kfold", seeds=(0,), models=("baseline",))
+    assert len(table.fits) == 20  # 10 folds, classifier and regressor
+    block_table, _ = evaluate_block_holdout(features, study, models=("baseline",))
+    assert len(block_table.fits) == 2 * 23  # 23 usable holdouts
+
+
+# --- block-holdout uses the one shared loop (spec 2.1) ---------------------------------
+
+def test_block_holdout_goes_through_iter_block_holdouts(study, features, monkeypatch) -> None:
+    calls = []
+    real = splits.iter_block_holdouts
+
+    def spy(blocks, min_test=20):
+        calls.append(min_test)
+        return real(blocks, min_test=min_test)
+
+    monkeypatch.setattr(model_quality, "iter_block_holdouts", spy)
+    evaluate_block_holdout(features, study, models=("baseline",))
+    assert calls == [20]
+
+
+def test_small_holdout_skip_is_logged(study, features, caplog) -> None:
+    with caplog.at_level(logging.WARNING):
+        evaluate_block_holdout(features, study, models=("baseline",))
+    assert any("block 3 parent 2" in r.getMessage() and "2 test rows" in r.getMessage() for r in caplog.records)

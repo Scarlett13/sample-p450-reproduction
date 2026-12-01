@@ -27,7 +27,7 @@ from src import plots
 from src.acquisition import STRATEGIES
 from src.dataset import StudySet
 from src.intervals import CI_LEVEL, N_RESAMPLES, Band, flat_row
-from src.model_quality import evaluate_block_holdout, evaluate_cv
+from src.model_quality import evaluate_block_holdout, evaluate_cv, leaky_gap
 from src.simulate import Trajectory, run_trial
 
 MAIN_STUDY, SMOKE_RUN = "main study", "SMOKE RUN, not a result"
@@ -174,18 +174,29 @@ def write_simulation_results(by_strategy: dict[str, list[Trajectory]], out: Path
 
 
 def write_model_quality(study: StudySet, features: np.ndarray, out: Path, label: str) -> None:
-    tables = [evaluate_cv(features, study, "buffered_grouped_cv")]
-    block_table, skipped = evaluate_block_holdout(features, study)
-    tables += [block_table, evaluate_cv(features, study, "random_kfold")]
-    with open(out / "block_holdout_skipped.txt", "w", encoding="utf-8") as handle:
+    """The three splits, the named leaky gap, and every model-quality fit (spec 2.1, 2.3)."""
+    with threadpool_limits(limits=1):
+        grouped = evaluate_cv(features, study, "buffered_grouped_cv")
+        block_table, skipped = evaluate_block_holdout(features, study)
+        leaky = evaluate_cv(features, study, "random_kfold")
+    with open(out / "block_holdout_skipped.txt", "w", encoding="utf-8", newline="\n") as handle:
         handle.write("\n".join(skipped) + "\n")
     summaries = []
-    for table in tables:
-        _write([{"split": row.split, "model": row.model, "replicate": row.replicate, **row.metrics}
-                for row in table.rows], out / f"model_quality_{table.split}_by_replicate.csv", label)
+    for table in (grouped, block_table, leaky):
+        _write(table.replicate_rows(), out / f"model_quality_{table.split}_by_replicate.csv", label)
         summary = [{**row, "values": " ".join(f"{x:.4g}" for x in row["values"])} for row in table.summary()]
         _write(summary, out / f"model_quality_{table.split}.csv", label)
         summaries += summary
+    _write(leaky_gap(leaky, grouped), out / "leaky_gap.csv", label)
+    fits = pd.DataFrame([fit for table in (grouped, block_table, leaky) for fit in table.fits])
+    _write(fits.to_dict("records"), out / "model_quality_fits.csv", label)
+    counts = fits.groupby(["model_set", "model"]).agg(
+        n_fits=("fold", "size"), n_noise_at_lower_bound=("noise_at_lower_bound", "sum"),
+        convergence_warnings=("convergence_warnings", "sum")).reset_index()
+    for row in counts.to_dict("records"):
+        print(f"model quality, {row['model_set']} {row['model']}: {row['n_fits']} fits; "
+              f"noise_level at its lower bound in {row['n_noise_at_lower_bound']}; "
+              f"{row['convergence_warnings']} ConvergenceWarnings caught", flush=True)
     headline = pd.DataFrame(summaries)
     plots.plot_model_quality(headline[headline["metric"].isin(["balanced_accuracy", "auroc", "pearson_r"])],
                              out / "model_quality.png")

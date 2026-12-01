@@ -125,15 +125,16 @@ def plot_model_quality(summary: pd.DataFrame, path: Path) -> None:
     """Mean and interval per split, one panel per metric (small multiples)."""
     metrics = list(dict.fromkeys(summary["metric"]))
     splits = list(dict.fromkeys(summary["split"]))
+    units = dict(zip(summary["split"], summary["mean_interval"]))
     figure, axes = plt.subplots(1, len(metrics), figsize=(4 * len(metrics), 3.5), sharey=True)
     for axis, metric in zip(np.atleast_1d(axes), metrics):
         for offset, (model, colour) in zip((-0.12, 0.12), MODEL_COLOURS.items()):
             rows = summary[(summary["metric"] == metric) & (summary["model"] == model)].set_index("split")
             rows = rows.reindex(splits)
             y = np.arange(len(splits)) + offset
-            axis.errorbar(rows["mean"], y, xerr=[rows["mean"] - rows["low"], rows["high"] - rows["mean"]],
+            axis.errorbar(rows["mean"], y, xerr=[rows["mean"] - rows["mean_lo"], rows["mean_hi"] - rows["mean"]],
                           fmt="o", markersize=6, color=colour, linewidth=2, capsize=0, label=model)
-        axis.set_yticks(np.arange(len(splits)), splits)
+        axis.set_yticks(np.arange(len(splits)), [f"{s}\n({units[s]})" for s in splits])
         _style(axis, metric, "", metric)
     np.atleast_1d(axes)[0].legend(frameon=False)
     figure.suptitle("Pooled out-of-fold metrics; bars = split-to-split variation, not a CI on accuracy",

@@ -70,7 +70,8 @@ def test_by_round_figure_handles_nan_rounds(tmp_path: Path) -> None:
 
 
 def test_model_quality_figure_is_written(tmp_path: Path) -> None:
-    rows = [{"split": split, "model": model, "metric": metric, "mean": 0.7, "low": 0.6, "high": 0.8}
+    rows = [{"split": split, "model": model, "metric": metric, "mean": 0.7, "mean_lo": 0.6, "mean_hi": 0.8,
+             "mean_interval": "t-interval over seeds"}
             for split in ("buffered_grouped_cv", "block_holdout", "random_kfold")
             for model in ("gp", "baseline") for metric in ("balanced_accuracy", "auroc", "pearson_r")]
     path = tmp_path / "quality.png"
