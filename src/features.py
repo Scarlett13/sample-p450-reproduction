@@ -81,3 +81,19 @@ def encode(
     if features.shape != expected_shape:
         raise DataIntegrityError(f"feature matrix: expected shape {expected_shape}, got {features.shape}")
     return features
+
+
+def encode_compact(blocks: np.ndarray) -> np.ndarray:
+    """The (n, 24) compact encoding, 8 blocks x 3 parents (spec 2.2; a sensitivity run only).
+
+    Column 3 * block + (parent - 1) is 1 when the chimera takes that parent at
+    that block. Every block weighs the same, unlike the 746-dim encoding, which
+    weights a block by how many alignment positions it contains.
+    """
+    blocks = np.asarray(blocks)
+    if blocks.ndim != 2 or blocks.shape[1] != N_BLOCKS:
+        raise DataIntegrityError(f"blocks: expected shape (n, {N_BLOCKS}), got {blocks.shape}")
+    if not np.isin(blocks, np.arange(1, N_PARENTS + 1)).all():
+        raise DataIntegrityError(f"blocks: expected values 1..{N_PARENTS}")
+    parents = np.arange(1, N_PARENTS + 1)
+    return (blocks[:, :, None] == parents).reshape(len(blocks), N_BLOCKS * N_PARENTS).astype(np.float64)

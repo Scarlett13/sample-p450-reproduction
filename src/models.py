@@ -17,6 +17,12 @@ fit raises (noise_level on its bound) are caught around that one fit and kept
 on the model (convergence_warnings): counted and reported, never filtered
 globally, and the bounds are never widened.
 
+The Matern kernel (spec 3.6) is for one sensitivity run only. It has unit
+variance and a zero-mean prior, while T50 is near 50 C, so its regressor uses
+normalize_y: without it the mean handling would differ from the main kernel's,
+whose 259 constant columns act as an intercept. Its fitted noise_level is
+therefore in units of the normalised T50, not C^2.
+
 Spec 2.3's fallbacks are named in Fallback:
 - NO_ACTIVE_YET: no active revealed, so no regressor; the loop picks at random.
 - ALL_ACTIVE: one class only, so AllActiveClassifier gives p = 1.0
@@ -36,7 +42,7 @@ from enum import Enum
 import numpy as np
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.gaussian_process import GaussianProcessClassifier, GaussianProcessRegressor
-from sklearn.gaussian_process.kernels import DotProduct, Kernel, WhiteKernel
+from sklearn.gaussian_process.kernels import DotProduct, Kernel, Matern, WhiteKernel
 from sklearn.linear_model import LogisticRegression, Ridge
 
 logger = logging.getLogger(__name__)
@@ -44,6 +50,8 @@ logger = logging.getLogger(__name__)
 # Starting values for the optimiser (spec 2.3), not frozen values.
 KERNEL_SIGMA_0 = 1.0
 KERNEL_NOISE_LEVEL = 1.0
+MATERN_LENGTH_SCALE, MATERN_BOUNDS, MATERN_NU = 1.0, (1e-3, 1e3), 2.5  # spec 3.6, isotropic
+DOT_PRODUCT, MATERN = "dot_product", "matern"
 
 
 class Fallback(Enum):
@@ -105,22 +113,29 @@ class RoundModels:
     regressor: GaussianProcessRegressor | None
 
 
-def make_kernel() -> Kernel:
-    """A fresh DotProduct(1) + WhiteKernel(1) kernel: the optimiser's start (spec 2.3)."""
-    return DotProduct(sigma_0=KERNEL_SIGMA_0) + WhiteKernel(noise_level=KERNEL_NOISE_LEVEL)
+def make_kernel(kernel: str = DOT_PRODUCT) -> Kernel:
+    """A fresh kernel with the optimiser's starting values (spec 2.3; Matern: spec 3.6)."""
+    noise = WhiteKernel(noise_level=KERNEL_NOISE_LEVEL)
+    if kernel == DOT_PRODUCT:
+        return DotProduct(sigma_0=KERNEL_SIGMA_0) + noise
+    if kernel == MATERN:
+        return Matern(length_scale=MATERN_LENGTH_SCALE, length_scale_bounds=MATERN_BOUNDS, nu=MATERN_NU) + noise
+    raise ValueError(f"unknown kernel {kernel!r}; expected {DOT_PRODUCT!r} or {MATERN!r}")
 
 
 def fitted_kernel_params(model: GaussianProcessClassifier | GaussianProcessRegressor) -> dict[str, float]:
-    """The sigma_0 and noise_level the optimiser settled on (spec 2.3)."""
+    """The values the optimiser settled on (spec 2.3); nan for a parameter the kernel does not have."""
     params = model.kernel_.get_params()
-    return {"sigma_0": float(params["k1__sigma_0"]), "noise_level": float(params["k2__noise_level"])}
+    return {"sigma_0": float(params.get("k1__sigma_0", np.nan)),
+            "length_scale": float(params.get("k1__length_scale", np.nan)),
+            "noise_level": float(params["k2__noise_level"])}
 
 
 def _log_fit(name: str, model, n_rows: int) -> None:
     params = fitted_kernel_params(model)
     logger.debug(
-        "%s fitted on %d rows: sigma_0=%.4g noise_level=%.4g",
-        name, n_rows, params["sigma_0"], params["noise_level"],
+        "%s fitted on %d rows: sigma_0=%.4g length_scale=%.4g noise_level=%.4g",
+        name, n_rows, params["sigma_0"], params["length_scale"], params["noise_level"],
     )
 
 
@@ -166,9 +181,11 @@ def _fit_binary(model, features: np.ndarray, labels: np.ndarray):
     return _fit_recording_warnings(model, features, labels)
 
 
-def fit_classifier(features: np.ndarray, labels: np.ndarray) -> GaussianProcessClassifier | AllActiveClassifier:
+def fit_classifier(
+    features: np.ndarray, labels: np.ndarray, *, kernel: str = DOT_PRODUCT,
+) -> GaussianProcessClassifier | AllActiveClassifier:
     """Model A (spec 2.2): GP classifier of P(active) on revealed sequences."""
-    model = _fit_binary(GaussianProcessClassifier(kernel=make_kernel()), features, labels)
+    model = _fit_binary(GaussianProcessClassifier(kernel=make_kernel(kernel)), features, labels)
     if isinstance(model, GaussianProcessClassifier):
         _log_fit("GP classifier", model, len(labels))
     return model
@@ -190,10 +207,11 @@ def _check_t50(features: np.ndarray, t50: np.ndarray) -> np.ndarray:
     return t50
 
 
-def fit_regressor(features: np.ndarray, t50: np.ndarray) -> GaussianProcessRegressor:
+def fit_regressor(features: np.ndarray, t50: np.ndarray, *, kernel: str = DOT_PRODUCT) -> GaussianProcessRegressor:
     """Model B (spec 2.2): GP regressor of T50 on revealed active sequences."""
     t50 = _check_t50(features, t50)
-    model = _fit_recording_warnings(GaussianProcessRegressor(kernel=make_kernel()), features, t50)
+    model = GaussianProcessRegressor(kernel=make_kernel(kernel), normalize_y=(kernel == MATERN))
+    model = _fit_recording_warnings(model, features, t50)
     _log_fit("GP regressor", model, len(t50))
     return model
 
@@ -212,6 +230,7 @@ def fit_round(
     log: FallbackLog,
     *,
     with_classifier: bool = True,
+    kernel: str = DOT_PRODUCT,
 ) -> RoundModels:
     """Fit the GP models on one round's revealed data and log fallbacks.
 
@@ -225,8 +244,9 @@ def fit_round(
         log.record(round_number, Fallback.NO_ACTIVE_YET)
         return RoundModels(classifier=None, regressor=None)
 
-    classifier = fit_classifier(revealed_features, revealed_active) if with_classifier else None
+    classifier = fit_classifier(revealed_features, revealed_active, kernel=kernel) if with_classifier else None
     if isinstance(classifier, AllActiveClassifier):
         log.record(round_number, Fallback.ALL_ACTIVE)
-    regressor = fit_regressor(revealed_features[revealed_active], np.asarray(revealed_t50)[revealed_active])
+    regressor = fit_regressor(revealed_features[revealed_active], np.asarray(revealed_t50)[revealed_active],
+                              kernel=kernel)
     return RoundModels(classifier=classifier, regressor=regressor)

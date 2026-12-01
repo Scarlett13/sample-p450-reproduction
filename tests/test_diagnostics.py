@@ -47,7 +47,7 @@ def features(study):
 
 def _record(round_number: int, model: str, at_lower: bool, n_warnings: int = 0) -> FitRecord:
     return FitRecord(round_number, model, n_revealed=round_number + 1, n_fitted=1,
-                     sigma_0=1.0, noise_level=1e-5 if at_lower else 5.0,
+                     sigma_0=1.0, length_scale=float("nan"), noise_level=1e-5 if at_lower else 5.0,
                      noise_at_lower_bound=at_lower, noise_at_upper_bound=False,
                      convergence_warnings=n_warnings, warned_noise_lower_bound=n_warnings > 0)
 

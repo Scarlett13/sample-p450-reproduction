@@ -33,9 +33,9 @@ import numpy as np
 from src.acquisition import STRATEGIES, uniform_choice
 from src.dataset import StudySet
 from src.diagnostics import FitLog, FitRecord
-from src.models import Fallback, FallbackLog, fit_round
+from src.models import DOT_PRODUCT, Fallback, FallbackLog, fit_round
 
-N_INIT = 1  # main study (decided with the user); sensitivity uses 3, 5, 10, 15
+N_INIT = 1  # main study (spec 2.5); the sweep in spec 3.6 uses 1, 3, 5, 10, 15
 STRATEGIES_USING_P = ("ucb_positive", "expected_ucb")
 
 
@@ -116,6 +116,7 @@ class Trajectory:
     fallback: tuple[Fallback | None, ...]  # the fallback that fired, if any
     fits: tuple[FitRecord, ...]  # every GP fit, with its fitted kernel values
     median_sigma: np.ndarray  # median predictive sigma over candidates; nan if no regressor
+    kernel: str = DOT_PRODUCT
 
     def rounds_to_first_active(self) -> int | None:
         """Rounds before the first active row was found; None if never."""
@@ -132,12 +133,13 @@ class Trajectory:
             digest.update(np.ascontiguousarray(array).tobytes())
         digest.update(",".join(f.name if f else "-" for f in self.fallback).encode("utf-8"))
         digest.update(repr(self.fits).encode("utf-8"))
+        digest.update(self.kernel.encode("utf-8"))
         return digest.hexdigest()
 
 
 def _choose_next(
     features: np.ndarray, revealed: RevealedSet, strategy: str,
-    rng: np.random.Generator, round_number: int, log: FallbackLog, fit_log: FitLog,
+    rng: np.random.Generator, round_number: int, log: FallbackLog, fit_log: FitLog, kernel: str,
 ) -> int:
     """Choose the next index from revealed data only (spec 2.4, 2.5); record GP fits in fit_log."""
     candidates = revealed.unrevealed()
@@ -148,7 +150,7 @@ def _choose_next(
     uses_p = strategy in STRATEGIES_USING_P
     revealed_indices = revealed.indices()
     models = fit_round(features[revealed_indices], revealed.active(), revealed.t50(),
-                       round_number, log, with_classifier=uses_p)
+                       round_number, log, with_classifier=uses_p, kernel=kernel)
     fit_log.record_round(round_number, models, len(revealed_indices), int(revealed.active().sum()))
     if models.regressor is None:  # NO_ACTIVE_YET: select uniformly at random
         return int(candidates[uniform_choice(n, rng)])
@@ -159,7 +161,7 @@ def _choose_next(
 
 
 def _run_with_hidden_measurements(
-    hidden: HiddenMeasurements, features: np.ndarray, strategy: str, budget: int, seed: int, n_init: int,
+    hidden: HiddenMeasurements, features: np.ndarray, strategy: str, budget: int, seed: int, n_init: int, kernel: str,
 ) -> Trajectory:
     """The loop: choose from revealed data, then reveal the choice."""
     initial_stream, selection_stream = np.random.SeedSequence(seed).spawn(2)
@@ -171,7 +173,7 @@ def _run_with_hidden_measurements(
         if round_number < n_init:
             index = int(initial[round_number])
         else:
-            index = _choose_next(features, revealed, strategy, rng, round_number, log, fit_log)
+            index = _choose_next(features, revealed, strategy, rng, round_number, log, fit_log, kernel)
         revealed.add(index, hidden.reveal(index))
 
     fallbacks: list[Fallback | None] = [None] * budget
@@ -182,12 +184,12 @@ def _run_with_hidden_measurements(
     best_t50 = np.fmax.accumulate(np.where(active, t50, np.nan))
     return Trajectory(strategy, seed, budget, n_init, revealed.indices(), active, t50, best_t50,
                       np.arange(budget) < n_init, tuple(fallbacks), tuple(fit_log.records),
-                      fit_log.median_sigma_array(budget))
+                      fit_log.median_sigma_array(budget), kernel)
 
 
 def run_trial(
     study_set: StudySet, features: np.ndarray, strategy: str, budget: int, seed: int,
-    *, n_init: int = N_INIT,
+    *, n_init: int = N_INIT, kernel: str = DOT_PRODUCT,
 ) -> Trajectory:
     """Run one active-learning trial of `budget` measurements (spec 2.5, 2.7).
 
@@ -204,4 +206,4 @@ def run_trial(
     if not 1 <= n_init <= budget:
         raise ValueError(f"n_init must be 1..budget, got {n_init}")
     hidden = HiddenMeasurements(study_set.active, study_set.t50)
-    return _run_with_hidden_measurements(hidden, features, strategy, budget, seed, n_init)
+    return _run_with_hidden_measurements(hidden, features, strategy, budget, seed, n_init, kernel)

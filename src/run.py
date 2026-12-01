@@ -24,13 +24,18 @@ from threadpoolctl import threadpool_limits
 from src import analyse
 from src import diagnostics
 from src import plots
+from src import sensitivity
 from src.acquisition import STRATEGIES
 from src.dataset import StudySet
 from src.intervals import CI_LEVEL, N_RESAMPLES, Band, flat_row
 from src.model_quality import evaluate_block_holdout, evaluate_cv, leaky_gap
+from src.models import DOT_PRODUCT, Fallback
+from src.sensitivity import Comparison, SensitivityConfig
 from src.simulate import Trajectory, run_trial
 
 MAIN_STUDY, SMOKE_RUN = "main study", "SMOKE RUN, not a result"
+
+FLOAT_COLUMNS = ("t50", "best_t50", "median_sigma")
 
 logger = logging.getLogger("run")
 
@@ -50,22 +55,24 @@ def _trajectory_rows(t: Trajectory) -> list[dict]:
              "median_sigma": t.median_sigma[r]} for r in range(t.budget)]
 
 
-def _run_one(study: StudySet, features: np.ndarray, strategy: str, budget: int, seed: int, n_init: int) -> Trajectory:
+def _run_one(study: StudySet, features: np.ndarray, strategy: str, budget: int, seed: int, n_init: int,
+             kernel: str = DOT_PRODUCT) -> Trajectory:
     """One trial, with BLAS/OpenMP pinned to one thread for its whole duration."""
     with threadpool_limits(limits=1):
-        return run_trial(study, features, strategy, budget, seed, n_init=n_init)
+        return run_trial(study, features, strategy, budget, seed, n_init=n_init, kernel=kernel)
 
 
 def run_simulation(
     study: StudySet, features: np.ndarray, *, strategies: Sequence[str], trials: int, budget: int,
-    seed: int, n_init: int, n_jobs: int,
+    seed: int, n_init: int, n_jobs: int, kernel: str = DOT_PRODUCT,
 ) -> dict[str, list[Trajectory]]:
     """Trials seed..seed+trials-1 of every strategy, n_jobs at a time; ordered by seed."""
     tasks = [(strategy, seed + i) for i in range(trials) for strategy in strategies]
     start = time.perf_counter()
     # batch_size=1: trials differ ~10x in cost by strategy, so hand them out one at a time
     trajectories = Parallel(n_jobs=n_jobs, batch_size=1)(
-        delayed(_run_one)(study, features, strategy, budget, trial_seed, n_init) for strategy, trial_seed in tasks)
+        delayed(_run_one)(study, features, strategy, budget, trial_seed, n_init, kernel)
+        for strategy, trial_seed in tasks)
     logger.info("simulation: %d trials in %.1f s wall with n_jobs=%d",
                 len(tasks), time.perf_counter() - start, n_jobs)
     by_strategy: dict[str, list[Trajectory]] = {strategy: [] for strategy in strategies}
@@ -200,3 +207,52 @@ def write_model_quality(study: StudySet, features: np.ndarray, out: Path, label:
     headline = pd.DataFrame(summaries)
     plots.plot_model_quality(headline[headline["metric"].isin(["balanced_accuracy", "auroc", "pearson_r"])],
                              out / "model_quality.png")
+
+
+# --- sensitivity runs (spec 3.6) --------------------------------------------------
+
+def read_trajectories(folder: Path) -> dict[str, list[Trajectory]]:
+    """The trajectories written by an earlier run, without their fit records."""
+    with open(folder / "trajectories.csv", "r", encoding="utf-8", newline="") as handle:
+        frame = pd.read_csv(handle, keep_default_na=False, dtype={column: str for column in FLOAT_COLUMNS})
+    for column in FLOAT_COLUMNS:  # Python's float() parses exactly, whatever the pandas version
+        frame[column] = [float(text) if text else np.nan for text in frame[column]]
+    by_strategy: dict[str, list[Trajectory]] = {}
+    for (strategy, seed), rows in frame.groupby(["strategy", "seed"], sort=False):
+        rows = rows.sort_values("round")
+        by_strategy.setdefault(strategy, []).append(Trajectory(
+            strategy, int(seed), len(rows), int(rows["is_initial"].sum()), rows["chosen"].to_numpy(np.int64),
+            rows["active"].to_numpy(bool), rows["t50"].to_numpy(np.float64), rows["best_t50"].to_numpy(np.float64),
+            rows["is_initial"].to_numpy(bool),
+            tuple(Fallback[name] if name else None for name in rows["fallback"]), (),
+            rows["median_sigma"].to_numpy(np.float64)))
+    return by_strategy
+
+
+def run_sensitivity(
+    study: StudySet, config: SensitivityConfig, main_dir: Path, out: Path, *, trials: int, budget: int, n_jobs: int,
+) -> Comparison:
+    """One reduced-trial run, its results, and its comparison with the main study on the same seeds."""
+    with open(main_dir / "settings.json", "r", encoding="utf-8") as handle:
+        main_label = json.load(handle)["label"]
+    if sensitivity.is_official(trials, budget) and main_label != MAIN_STUDY:
+        raise ValueError(f"{main_dir} holds {main_label!r}; the sensitivity runs compare with the main study")
+    seed, label = sensitivity.SENSITIVITY_SEED, sensitivity.run_label(config, trials, budget)
+    folder = out / "sensitivity" / config.name
+    folder.mkdir(parents=True, exist_ok=True)
+    logger.info("%s", label)
+    by_strategy = run_simulation(study, sensitivity.features_for(config, study), strategies=list(STRATEGIES),
+                                 trials=trials, budget=budget, seed=seed, n_init=config.n_init, n_jobs=n_jobs,
+                                 kernel=config.kernel)
+    write_settings(folder, label, {**asdict(config), "strategies": list(STRATEGIES), "trials": trials,
+                                   "budget": budget, "seed": seed, "main_results": str(main_dir)})
+    write_simulation_results(by_strategy, folder, seed, label)
+    comparison = sensitivity.compare(read_trajectories(main_dir), by_strategy, seed=seed)
+    _write([flat_row(row) for row in comparison.ranking], folder / "ranking.csv", label)
+    _write([{**flat_row(pair), "ranking_moved": comparison.ranking_moved} for pair in comparison.pairs],
+           folder / "pair_changes.csv", label)
+    text = sensitivity.comparison_text(comparison, label)
+    with open(folder / "comparison.txt", "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+    print(text, flush=True)
+    return comparison

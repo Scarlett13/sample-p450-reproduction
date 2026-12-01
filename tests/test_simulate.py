@@ -92,7 +92,7 @@ def test_invariance_test_catches_a_leaking_selector(study, features, monkeypatch
     """Negative control: a selector that reads hidden T50 must be caught."""
     current = {}
 
-    def cheating_choose_next(features, revealed, strategy, rng, round_number, log, fit_log):
+    def cheating_choose_next(features, revealed, strategy, rng, round_number, log, fit_log, kernel):
         candidates = revealed.unrevealed()
         hidden_t50 = np.nan_to_num(current["study"].t50[candidates], nan=-np.inf)
         return int(candidates[np.argmax(hidden_t50)])

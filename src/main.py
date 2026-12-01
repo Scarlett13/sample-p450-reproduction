@@ -6,6 +6,11 @@ Defaults are spec 2.7: 1,000 trials per strategy, a budget of 100 that counts
 the initial draw (spec 2.5), N_init = 1, one sequence per round. The same
 --seed also seeds every bootstrap. The model-quality study (spec 3.3) runs
 too unless --skip-model-quality is given. The work is done by src/run.py.
+
+    python -m src.main --sensitivity all --main-results results --out results
+
+runs the reduced-trial sensitivity checks (spec 3.6) and compares each with a
+finished main study. Strategies, seeds and N_init are then fixed by the spec.
 """
 
 from __future__ import annotations
@@ -19,9 +24,12 @@ from src import run
 from src.acquisition import STRATEGIES
 from src.dataset import load_study_set
 from src.features import encode
+from src.models import DOT_PRODUCT
+from src.sensitivity import CONFIGS, SENSITIVITY_SEED, SENSITIVITY_TRIALS
 from src.simulate import N_INIT
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+MAIN_TRIALS = 1000  # spec 2.7
 
 
 def _positive_int(text: str) -> int:
@@ -34,26 +42,53 @@ def _positive_int(text: str) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Bayesian optimisation on the P450 chimera landscape")
     parser.add_argument("--strategies", nargs="+", choices=list(STRATEGIES), default=list(STRATEGIES))
-    parser.add_argument("--trials", type=int, default=1000)
+    parser.add_argument("--trials", type=_positive_int, default=None,
+                        help=f"default {MAIN_TRIALS}, or {SENSITIVITY_TRIALS} for a sensitivity run")
     parser.add_argument("--budget", type=int, default=100)
     parser.add_argument("--n-init", type=int, default=N_INIT)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--out", type=Path, default=Path("results"))
     parser.add_argument("--n-jobs", type=_positive_int, default=6, help="worker processes for the trials")
     parser.add_argument("--skip-model-quality", action="store_true")
+    parser.add_argument("--sensitivity", nargs="+", choices=["all", *CONFIGS], default=None,
+                        help="run these reduced-trial checks instead of the main study (spec 3.6)")
+    parser.add_argument("--main-results", type=Path, default=Path("results"),
+                        help="folder of the finished main study the sensitivity runs compare with")
     return parser
 
 
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse argv; a sensitivity run may not override what spec 3.6 fixes."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.sensitivity is None:
+        args.trials = MAIN_TRIALS if args.trials is None else args.trials
+        return args
+    if args.strategies != list(STRATEGIES) or args.seed != SENSITIVITY_SEED or args.n_init != N_INIT:
+        parser.error("a sensitivity run fixes --strategies, --seed and --n-init (spec 3.6)")
+    args.trials = SENSITIVITY_TRIALS if args.trials is None else args.trials
+    if "all" in args.sensitivity:
+        args.sensitivity = list(CONFIGS)
+    return args
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    args = parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     args.out.mkdir(parents=True, exist_ok=True)
     study = load_study_set(DATA_DIR)
+    if args.sensitivity is not None:
+        for name in args.sensitivity:
+            run.run_sensitivity(study, CONFIGS[name], args.main_results, args.out, trials=args.trials,
+                                budget=args.budget, n_jobs=args.n_jobs)
+        return 0
     features = encode(study.blocks, study.polymorphic_positions, study.alignment)
     by_strategy = run.run_simulation(study, features, strategies=args.strategies, trials=args.trials,
                                      budget=args.budget, seed=args.seed, n_init=args.n_init, n_jobs=args.n_jobs)
     label = run.MAIN_STUDY if run.is_main_study(vars(args)) else run.SMOKE_RUN
-    run.write_settings(args.out, label, {k: v for k, v in vars(args).items() if k != "out"})
+    run.write_settings(args.out, label, {"strategies": args.strategies, "trials": args.trials, "budget": args.budget,
+                                         "n_init": args.n_init, "seed": args.seed, "n_jobs": args.n_jobs,
+                                         "kernel": DOT_PRODUCT, "encoding": "one_hot_746"})
     run.write_simulation_results(by_strategy, args.out, args.seed, label)
     for name, trajectories in by_strategy.items():
         print(diagnostics.summary_line(name, trajectories, seed=args.seed), flush=True)

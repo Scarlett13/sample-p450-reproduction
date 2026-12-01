@@ -188,8 +188,9 @@ def test_fitted_kernel_params_are_logged_and_readable(data, caplog: pytest.LogCa
     assert any(m.startswith("GP classifier fitted on 40 rows: sigma_0=") for m in messages)
     for model in (regressor, classifier):
         params = fitted_kernel_params(model)
-        assert set(params) == {"sigma_0", "noise_level"}
-        assert all(value > 0 for value in params.values())
+        assert set(params) == {"sigma_0", "length_scale", "noise_level"}
+        assert params["sigma_0"] > 0 and params["noise_level"] > 0
+        assert np.isnan(params["length_scale"])  # the DotProduct kernel has none
 
 
 def test_same_data_gives_identical_fit(data) -> None:

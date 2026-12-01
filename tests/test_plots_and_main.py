@@ -57,6 +57,8 @@ def test_primary_figure_has_a_labelled_secondary_panel_with_n_and_units(tmp_path
     assert titles[0].startswith("PRIMARY") and titles[1].startswith("SECONDARY, reference style")
     assert all("bootstrap over trials" in title for title in titles[:2])
     assert bottom.get_ylabel() == "contributing n" and len(bottom.lines) == 4
+    for line in bottom.lines:
+        assert line.get_xdata().tolist() == list(range(1, 11)) and line.get_ydata().tolist() == list(range(10))
     assert figures[0].get_suptitle() == "REDUCED"
     plots.plt.close(figures[0])
 
@@ -82,7 +84,7 @@ def test_model_quality_figure_is_written(tmp_path: Path) -> None:
 # --- CLI ------------------------------------------------------------------------
 
 def test_defaults_come_from_spec_2_7() -> None:
-    args = main.build_parser().parse_args([])
+    args = main.parse_args([])
     assert args.trials == 1000
     assert args.budget == 100
     assert args.n_init == 1
@@ -96,7 +98,7 @@ def test_seed_is_required_to_be_an_int() -> None:
 
 
 def test_only_the_exact_spec_settings_are_called_the_main_study() -> None:
-    settings = vars(main.build_parser().parse_args([]))
+    settings = vars(main.parse_args([]))
     assert run.is_main_study(settings)
     for change in ({"trials": 20}, {"budget": 50}, {"n_init": 3}, {"seed": 1}, {"strategies": ["random", "ucb"]}):
         assert not run.is_main_study({**settings, **change}), change

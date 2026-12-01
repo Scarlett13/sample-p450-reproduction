@@ -56,8 +56,9 @@ class FitRecord:
     model: str  # "classifier" or "regressor"
     n_revealed: int  # revealed rows at this fit
     n_fitted: int  # rows the model was fitted on (actives only, for the regressor)
-    sigma_0: float
-    noise_level: float
+    sigma_0: float  # nan under the Matern kernel
+    length_scale: float  # nan under the DotProduct kernel
+    noise_level: float  # normalised-T50 units under the Matern regressor (normalize_y)
     noise_at_lower_bound: bool
     noise_at_upper_bound: bool
     convergence_warnings: int  # ConvergenceWarnings caught during this fit
@@ -79,7 +80,7 @@ def fit_record(
     caught = convergence_warnings(model)
     return FitRecord(
         round_number=round_number, model=model_name, n_revealed=n_revealed, n_fitted=n_fitted,
-        sigma_0=params["sigma_0"], noise_level=params["noise_level"],
+        sigma_0=params["sigma_0"], length_scale=params["length_scale"], noise_level=params["noise_level"],
         noise_at_lower_bound=near_bound(params["noise_level"], lower),
         noise_at_upper_bound=near_bound(params["noise_level"], upper),
         convergence_warnings=len(caught),
