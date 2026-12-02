@@ -41,6 +41,7 @@ MAIN_STUDY, SMOKE_RUN = "main study", "SMOKE RUN, not a result"
 MODEL_QUALITY = "model-quality study, complete (seeds 0-9)"
 NOT_AVAILABLE = "not available"
 ROOT = Path(__file__).resolve().parent.parent
+RESULT_INPUTS = ("src", "tests", "data", "pyproject.toml")  # what a result depends on; docs/ and results/ do not
 LIBRARIES = ("numpy", "scipy", "scikit-learn", "pandas", "matplotlib", "joblib", "threadpoolctl")
 
 FLOAT_COLUMNS = ("t50", "best_t50", "median_sigma")
@@ -105,23 +106,47 @@ def _git(root: Path, *arguments: str) -> list[str] | None:
     return completed.stdout.splitlines() if completed.returncode == 0 else None
 
 
-def provenance(root: Path = ROOT) -> dict:
-    """What produced the results: commit, uncommitted code changes, Python and library versions.
+class UntraceableRunError(RuntimeError):
+    """The code or data that would produce a result is not committed (and --allow-dirty was not given)."""
 
-    uncommitted_code_changes lists git's status lines for src/, tests/ and
-    pyproject.toml; an empty list means the commit is exactly the code that ran.
+
+def provenance(root: Path = ROOT) -> dict:
+    """What produced the results: commit, code state, Python and library versions.
+
+    code_state is "clean" when nothing under RESULT_INPUTS differs from the
+    commit, "dirty: <paths>" when something does (untracked files included),
+    and "untraceable: not a git checkout" when there is no commit to name.
     """
     head = _git(root, "rev-parse", "HEAD")
-    status = _git(root, "status", "--porcelain", "--", "src", "tests", "pyproject.toml")
+    status = _git(root, "status", "--porcelain", "--untracked-files=all", "--", *RESULT_INPUTS)
     libraries = {}
     for name in LIBRARIES:
         try:
             libraries[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
             libraries[name] = NOT_AVAILABLE
-    return {"commit": head[0] if head else NOT_AVAILABLE,
-            "uncommitted_code_changes": status if status is not None else NOT_AVAILABLE,
+    if head is None or status is None:
+        dirty, state = NOT_AVAILABLE, "untraceable: not a git checkout"
+    else:
+        dirty = [line[3:] for line in status]  # porcelain v1: two status letters, a space, the path
+        state = "clean" if not dirty else "dirty: " + ", ".join(dirty)
+    return {"commit": head[0] if head else NOT_AVAILABLE, "code_state": state, "dirty_paths": dirty,
             "python": platform.python_version(), "libraries": libraries, "platform": platform.platform()}
+
+
+def check_traceable(record: dict, *, allow_dirty: bool) -> None:
+    """Refuse a run that cannot be traced to a commit, unless the caller allows it.
+
+    An allowed run is not hidden: settings.json records allow_dirty, the code
+    state and the dirty paths, and the report labels its results untraceable.
+    """
+    if record["code_state"] == "clean":
+        return
+    if allow_dirty:
+        logger.warning("running anyway (--allow-dirty); results will be labelled untraceable: %s", record["code_state"])
+        return
+    raise UntraceableRunError(f"refusing to run, the result could not be traced to a commit: {record['code_state']}. "
+                              "Commit first, or pass --allow-dirty to run with the result labelled untraceable.")
 
 
 def now() -> str:
@@ -129,7 +154,7 @@ def now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def write_settings(out: Path, label: str, settings: dict, *, started_at: str,
+def write_settings(out: Path, label: str, settings: dict, *, started_at: str, record: dict, allow_dirty: bool,
                    wall_seconds: dict[str, float] | None = None) -> None:
     """Everything needed to rerun and read these results (spec 2.7), and what produced them.
 
@@ -143,7 +168,8 @@ def write_settings(out: Path, label: str, settings: dict, *, started_at: str,
                   "status": "running" if wall_seconds is None else "complete", "started_at": started_at,
                   "finished_at": None if wall_seconds is None else now(),
                   "wall_seconds": {key: round(value, 1) for key, value in (wall_seconds or {}).items()},
-                  "provenance": provenance()}
+                  "traceable": record["code_state"] == "clean", "allow_dirty": allow_dirty,
+                  "provenance": record}
     with open(out / "settings.json", "w", encoding="utf-8", newline="\n") as handle:
         json.dump(everything, handle, indent=2)
         handle.write("\n")
@@ -290,8 +316,13 @@ def read_trajectories(folder: Path) -> dict[str, list[Trajectory]]:
 
 def run_sensitivity(
     study: StudySet, config: SensitivityConfig, main_dir: Path, out: Path, *, trials: int, budget: int, n_jobs: int,
+    record: dict | None = None, allow_dirty: bool = False,
 ) -> Comparison:
-    """One reduced-trial run, its results, and its comparison with the main study on the same seeds."""
+    """One reduced-trial run, its results, and its comparison with the main study on the same seeds.
+
+    record is the provenance taken when the command started (taken here if not given).
+    """
+    record = provenance() if record is None else record
     with open(main_dir / "settings.json", "r", encoding="utf-8") as handle:
         main_label = json.load(handle)["label"]
     if sensitivity.is_official(trials, budget) and main_label != MAIN_STUDY:
@@ -303,7 +334,7 @@ def run_sensitivity(
     settings = {**asdict(config), "strategies": list(STRATEGIES), "trials": trials, "budget": budget,
                 "seed": seed, "n_jobs": n_jobs, "main_results": str(main_dir)}
     started_at, start = now(), time.perf_counter()
-    write_settings(folder, label, settings, started_at=started_at)
+    write_settings(folder, label, settings, started_at=started_at, record=record, allow_dirty=allow_dirty)
     by_strategy = run_simulation(study, sensitivity.features_for(config, study), strategies=list(STRATEGIES),
                                  trials=trials, budget=budget, seed=seed, n_init=config.n_init, n_jobs=n_jobs,
                                  kernel=config.kernel)
@@ -318,7 +349,8 @@ def run_sensitivity(
     with open(folder / "comparison.txt", "w", encoding="utf-8", newline="\n") as handle:
         handle.write(text)
     end = time.perf_counter()
-    write_settings(folder, label, settings, started_at=started_at, wall_seconds={
+    write_settings(folder, label, settings, started_at=started_at, record=record, allow_dirty=allow_dirty,
+                   wall_seconds={
         "simulation": simulated - start, "simulation_statistics": written - simulated,
         "comparison": end - written, "total": end - start})
     print(text, flush=True)

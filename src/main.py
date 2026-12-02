@@ -13,13 +13,17 @@ runs the reduced-trial sensitivity checks (spec 3.6) and compares each with a
 finished main study. Strategies, seeds and N_init are then fixed by the spec.
 
 Every run's settings.json records its start and end time, the wall time of each
-phase, the commit, any uncommitted code changes and the library versions.
+phase, the commit, the code state (clean, or the dirty paths) and the library
+versions. A run refuses to start when src/, tests/, data/ or pyproject.toml
+differ from the commit, unless --allow-dirty is given; it is then recorded and
+reported as untraceable.
 """
 
 from __future__ import annotations
 
 import argparse
 import logging
+import sys
 import time
 from pathlib import Path
 
@@ -56,6 +60,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--skip-model-quality", action="store_true")
     parser.add_argument("--sensitivity", nargs="+", choices=["all", *CONFIGS], default=None,
                         help="run these reduced-trial checks instead of the main study (spec 3.6)")
+    parser.add_argument("--allow-dirty", action="store_true",
+                        help="run although src/, tests/, data/ or pyproject.toml differ from the commit; "
+                             "the result is then recorded and reported as untraceable")
     parser.add_argument("--main-results", type=Path, default=Path("results"),
                         help="folder of the finished main study the sensitivity runs compare with")
     return parser
@@ -79,19 +86,25 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    record = run.provenance()  # once, at the start: what ran, even if the files change meanwhile
+    try:
+        run.check_traceable(record, allow_dirty=args.allow_dirty)
+    except run.UntraceableRunError as refusal:
+        print(refusal, file=sys.stderr)
+        return 2
     args.out.mkdir(parents=True, exist_ok=True)
     study = load_study_set(DATA_DIR)
     if args.sensitivity is not None:
         for name in args.sensitivity:
             run.run_sensitivity(study, CONFIGS[name], args.main_results, args.out, trials=args.trials,
-                                budget=args.budget, n_jobs=args.n_jobs)
+                                budget=args.budget, n_jobs=args.n_jobs, record=record, allow_dirty=args.allow_dirty)
         return 0
     features = encode(study.blocks, study.polymorphic_positions, study.alignment)
     label = run.MAIN_STUDY if run.is_main_study(vars(args)) else run.SMOKE_RUN
     settings = {"strategies": args.strategies, "trials": args.trials, "budget": args.budget, "n_init": args.n_init,
                 "seed": args.seed, "n_jobs": args.n_jobs, "kernel": DOT_PRODUCT, "encoding": "one_hot_746"}
     started_at, start = run.now(), time.perf_counter()
-    run.write_settings(args.out, label, settings, started_at=started_at)
+    run.write_settings(args.out, label, settings, started_at=started_at, record=record, allow_dirty=args.allow_dirty)
     by_strategy = run.run_simulation(study, features, strategies=args.strategies, trials=args.trials,
                                      budget=args.budget, seed=args.seed, n_init=args.n_init, n_jobs=args.n_jobs)
     wall = {"simulation": time.perf_counter() - start}
@@ -103,7 +116,8 @@ def main(argv: list[str] | None = None) -> int:
     if not args.skip_model_quality:
         wall["model_quality"] = run.write_model_quality(study, features, args.out)
     wall["total"] = time.perf_counter() - start
-    run.write_settings(args.out, label, settings, started_at=started_at, wall_seconds=wall)
+    run.write_settings(args.out, label, settings, started_at=started_at, record=record, allow_dirty=args.allow_dirty,
+                       wall_seconds=wall)
     return 0
 
 

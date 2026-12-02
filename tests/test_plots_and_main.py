@@ -163,7 +163,8 @@ def _assert_every_interval_has_a_unit(out: Path) -> None:
 def test_cli_end_to_end_in_a_second_process(tmp_path: Path) -> None:
     out = tmp_path / "run"
     command = [sys.executable, "-m", "src.main", "--strategies", "random", "ucb",
-               "--trials", "3", "--budget", "8", "--seed", "4", "--out", str(out), "--skip-model-quality"]
+               "--trials", "3", "--budget", "8", "--seed", "4", "--out", str(out), "--skip-model-quality",
+               "--allow-dirty"]
     completed = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", cwd=ROOT)
     assert completed.returncode == 0, completed.stderr
 
@@ -193,6 +194,8 @@ def test_cli_end_to_end_in_a_second_process(tmp_path: Path) -> None:
     assert settings["bootstrap_resamples"] == 10_000 and settings["bootstrap_method"] == "percentile"
     assert settings["bootstrap_seed"] == 4 and settings["label"] == run.SMOKE_RUN
     _assert_complete_provenance(settings, phases={"simulation", "simulation_statistics", "total"})
+    assert settings["allow_dirty"] is True
+    assert settings["traceable"] == (settings["provenance"]["code_state"] == "clean")
     # one end-of-run summary line per strategy; Random fits no GP
     lines = completed.stdout.splitlines()
     assert "random: 0 GP fits (this strategy fits no model)" in lines
@@ -218,13 +221,14 @@ def _assert_complete_provenance(settings: dict, phases: set[str]) -> None:
     assert settings["provenance"] == run.provenance()
 
 
-def test_provenance_names_the_commit_the_code_state_and_the_libraries() -> None:
+def test_provenance_names_the_commit_the_dirty_paths_and_the_libraries() -> None:
     record = run.provenance()
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
     assert record["commit"] == head and len(head) == 40
-    status = subprocess.run(["git", "status", "--porcelain", "--", "src", "tests", "pyproject.toml"], cwd=ROOT,
-                            capture_output=True, text=True).stdout.splitlines()
-    assert record["uncommitted_code_changes"] == status
+    status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "--", "src", "tests", "data",
+                             "pyproject.toml"], cwd=ROOT, capture_output=True, text=True).stdout.splitlines()
+    assert record["dirty_paths"] == [line[3:] for line in status]
+    assert record["code_state"] == ("clean" if not status else "dirty: " + ", ".join(record["dirty_paths"]))
     assert record["python"] == platform.python_version()
     assert list(record["libraries"]) == list(run.LIBRARIES)
     assert set(run.LIBRARIES) >= {"numpy", "scipy", "scikit-learn", "pandas", "matplotlib", "joblib", "threadpoolctl"}
@@ -232,11 +236,63 @@ def test_provenance_names_the_commit_the_code_state_and_the_libraries() -> None:
         assert version == importlib.metadata.version(name)
 
 
-def test_provenance_outside_a_git_checkout_says_not_available(tmp_path: Path) -> None:
+def test_the_dirty_scope_is_code_and_data_only() -> None:
+    assert run.RESULT_INPUTS == ("src", "tests", "data", "pyproject.toml")
+
+
+def test_provenance_outside_a_git_checkout_is_untraceable(tmp_path: Path) -> None:
     record = run.provenance(tmp_path)
-    assert record["commit"] == "not available"
-    assert record["uncommitted_code_changes"] == "not available"
+    assert record["commit"] == "not available" and record["dirty_paths"] == "not available"
+    assert record["code_state"] == "untraceable: not a git checkout"
     assert record["python"] == platform.python_version()
+
+
+def _record(code_state: str, dirty: list[str] | str) -> dict:
+    return {**run.provenance(), "code_state": code_state, "dirty_paths": dirty}
+
+
+def test_a_clean_tree_passes_the_check() -> None:
+    run.check_traceable(_record("clean", []), allow_dirty=False)
+
+
+@pytest.mark.parametrize("record", [_record("dirty: src/models.py, data/x.data", ["src/models.py", "data/x.data"]),
+                                    _record("untraceable: not a git checkout", "not available")])
+def test_an_untraceable_tree_is_refused_unless_allowed(record: dict) -> None:
+    with pytest.raises(run.UntraceableRunError, match="--allow-dirty") as refused:
+        run.check_traceable(record, allow_dirty=False)
+    assert record["code_state"] in str(refused.value)
+    run.check_traceable(record, allow_dirty=True)
+
+
+@pytest.mark.parametrize("extra", [[], ["--sensitivity", "matern"]])
+def test_the_cli_refuses_a_dirty_tree_before_doing_anything(tmp_path: Path, monkeypatch, capsys, extra) -> None:
+    dirty = _record("dirty: src/models.py", ["src/models.py"])
+    monkeypatch.setattr(run, "provenance", lambda root=None: dirty)
+    monkeypatch.setattr(run, "run_simulation", lambda *a, **k: pytest.fail("must refuse before running anything"))
+    out = tmp_path / "out"
+    assert main.main(["--trials", "2", "--budget", "4", "--out", str(out), "--skip-model-quality", *extra]) == 2
+    assert "dirty: src/models.py" in capsys.readouterr().err and not out.exists()
+
+
+def test_allow_dirty_runs_and_labels_the_result_untraceable(tmp_path: Path, monkeypatch) -> None:
+    dirty = _record("dirty: src/models.py", ["src/models.py"])
+    monkeypatch.setattr(run, "provenance", lambda root=None: dirty)
+    assert main.main(["--trials", "2", "--budget", "4", "--strategies", "random", "ucb", "--out", str(tmp_path),
+                      "--skip-model-quality", "--allow-dirty", "--n-jobs", "1"]) == 0
+    settings = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
+    assert settings["allow_dirty"] is True and settings["traceable"] is False
+    assert settings["provenance"]["code_state"] == "dirty: src/models.py"
+    assert settings["provenance"]["dirty_paths"] == ["src/models.py"]
+
+
+def test_provenance_is_taken_once_at_the_start(tmp_path: Path, monkeypatch) -> None:
+    """Editing the code during a run must not change what the run says it ran."""
+    states = iter([_record("clean", []), _record("dirty: src/run.py", ["src/run.py"])])
+    monkeypatch.setattr(run, "provenance", lambda root=None: next(states))
+    assert main.main(["--trials", "2", "--budget", "4", "--strategies", "random", "--out", str(tmp_path),
+                      "--skip-model-quality", "--n-jobs", "1"]) == 0
+    settings = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
+    assert settings["provenance"]["code_state"] == "clean" and settings["traceable"] is True
 
 
 def test_settings_are_on_disk_before_the_run_finishes(tmp_path: Path, monkeypatch) -> None:
@@ -246,7 +302,8 @@ def test_settings_are_on_disk_before_the_run_finishes(tmp_path: Path, monkeypatc
 
     monkeypatch.setattr(run, "run_simulation", crash)
     with pytest.raises(RuntimeError, match="interrupted"):
-        main.main(["--trials", "2", "--budget", "4", "--out", str(tmp_path), "--skip-model-quality"])
+        main.main(["--trials", "2", "--budget", "4", "--out", str(tmp_path), "--skip-model-quality",
+                   "--allow-dirty"])
     settings = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
     assert settings["status"] == "running" and settings["finished_at"] is None
     assert settings["wall_seconds"] == {} and settings["provenance"]["commit"] == run.provenance()["commit"]

@@ -275,7 +275,7 @@ def test_text_states_the_label_the_criterion_the_power_note_and_every_unit() -> 
 @pytest.fixture(scope="module")
 def main_run(study, tmp_path_factory) -> Path:
     out = tmp_path_factory.mktemp("main_study")
-    assert main.main(["--trials", "3", "--budget", "6", "--out", str(out), "--skip-model-quality",
+    assert main.main(["--trials", "3", "--budget", "6", "--out", str(out), "--skip-model-quality", "--allow-dirty",
                       "--n-jobs", "1"]) == 0
     return out
 
@@ -334,6 +334,7 @@ def test_sensitivity_run_writes_labelled_results(main_run, study, tmp_path, name
     assert sorted(pd.read_csv(folder / "trajectories.csv")["seed"].unique()) == [0, 1, 2]
     settings = json.loads((folder / "settings.json").read_text(encoding="utf-8"))
     assert settings["status"] == "complete" and settings["provenance"] == run.provenance()
+    assert settings["allow_dirty"] is False  # run_sensitivity alone never waives the check; main.py does that
     assert set(settings["wall_seconds"]) == {"simulation", "simulation_statistics", "comparison", "total"}
 
 
