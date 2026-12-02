@@ -1,6 +1,6 @@
 # Report
 
-**WARNING: UNTRACEABLE RESULTS.** main study, sensitivity matern cannot be traced to a commit; see Traceability below.
+
 
 **Status.** The simulation numbers below come from the 1,000-trial main study.
 The model-quality section is complete: it does not depend on the number of trials.
@@ -16,8 +16,43 @@ data/ or pyproject.toml differed from it. Runs refuse to start otherwise, unless
 
 | Result | Traceable | Code state | Commit | --allow-dirty |
 |---|---|---|---|---|
-| main study | **WARNING: UNTRACEABLE RESULT** | untraceable: settings.json records no commit (the run predates provenance recording) | not available | not recorded |
-| sensitivity matern | **WARNING: UNTRACEABLE RESULT** | untraceable: settings.json records no commit (the run predates provenance recording) | not available | not recorded |
+| main study | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False |
+| sensitivity matern | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False |
+| sensitivity compact24 | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False |
+| sensitivity n_init_1 | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False |
+| sensitivity n_init_3 | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False |
+| sensitivity n_init_5 | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False |
+| sensitivity n_init_10 | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False |
+| sensitivity n_init_15 | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False |
+
+## Reproducibility check
+
+The same commands were run again with the same seeds (1000 trials per strategy from seed 0 in `results`; each sensitivity run with the trials and seeds its own settings.json records) at commit 7f11c74d8318a138eb27d58514c756562ab2271b, and compared with the earlier run kept in `results_untraceable`.
+
+| Run | Started | Commit | Code state | CSVs last written | Folder |
+|---|---|---|---|---|---|
+| earlier | not recorded | not recorded | untraceable: settings.json records no commit (the run predates provenance recording) | 2026-12-02T00:12:08 | `results_untraceable` |
+| this | 2026-12-02T21:45:34+01:00 | 7f11c74d8318a138eb27d58514c756562ab2271b | clean | 2026-12-02T23:02:24 | `results` |
+
+Every file both runs wrote, CSVs, figures and text, is compared byte for byte. A CSV that differs is then compared value by value, each cell parsed exactly by Python's float().
+
+Bit-for-bit: **yes**. All 167 files that both runs wrote are identical byte for byte.
+
+settings.json, apart from the provenance and timing that only a run with provenance recording writes (allow_dirty, finished_at, provenance, started_at, status, traceable, wall_seconds): 
+
+| File | Key | This run | Earlier |
+|---|---|---|---|
+| sensitivity/compact24/settings.json | n_jobs | 6 | "absent" |
+| sensitivity/matern/settings.json | n_jobs | 6 | "absent" |
+| sensitivity/n_init_1/settings.json | n_jobs | 6 | "absent" |
+| sensitivity/n_init_10/settings.json | n_jobs | 6 | "absent" |
+| sensitivity/n_init_15/settings.json | n_jobs | 6 | "absent" |
+| sensitivity/n_init_3/settings.json | n_jobs | 6 | "absent" |
+| sensitivity/n_init_5/settings.json | n_jobs | 6 | "absent" |
+
+Only in this run: none.
+
+Only in the earlier folder: REPORT_old_10_trial_stale.md, results_block.txt, smoke.log, smoke20.err, smoke20.log, smoke20_sensitivity.err, smoke20_sensitivity.log, smoke/ (20 files), smoke20/ (175 files).
 
 ## How to read the intervals
 
@@ -356,6 +391,12 @@ Completed runs, labelled **REDUCED-TRIAL RUN: 200 trials (seeds 0-199), not the 
 | Run | Ranking by mean AUC | Moved | Pairs that changed sign | Significance changed (flag only) |
 |---|---|---|---|---|
 | matern | expected_ucb > ucb_positive > ucb > random | yes | random - ucb | ucb_positive - expected_ucb |
+| compact24 | expected_ucb > ucb_positive > ucb > random | yes | random - ucb; ucb_positive - expected_ucb | none |
+| n_init_1 | ucb_positive > expected_ucb > random > ucb | no | none | none |
+| n_init_3 | expected_ucb > ucb_positive > random > ucb | no | none | ucb_positive - expected_ucb |
+| n_init_5 | ucb_positive > expected_ucb > random > ucb | no | none | ucb_positive - expected_ucb |
+| n_init_10 | expected_ucb > ucb_positive > random > ucb | yes | ucb_positive - expected_ucb | random - ucb |
+| n_init_15 | expected_ucb > ucb_positive > ucb > random | yes | random - ucb; ucb_positive - expected_ucb | none |
 
 | Run | Strategy | Main rank | Main mean AUC (C) | Run rank | Run mean AUC (C) |
 |---|---|---|---|---|---|
@@ -363,6 +404,30 @@ Completed runs, labelled **REDUCED-TRIAL RUN: 200 trials (seeds 0-199), not the 
 | matern | ucb | 4 | 56.17 [55.74, 56.61] (bootstrap over trials) | 3 | 61.43 [61.17, 61.68] (bootstrap over trials) |
 | matern | ucb_positive | 1 | 61.70 [61.53, 61.86] (bootstrap over trials) | 2 | 61.89 [61.70, 62.08] (bootstrap over trials) |
 | matern | expected_ucb | 2 | 61.45 [61.30, 61.60] (bootstrap over trials) | 1 | 61.91 [61.72, 62.10] (bootstrap over trials) |
+| compact24 | random | 3 | 58.71 [58.37, 59.05] (bootstrap over trials) | 4 | 58.71 [58.37, 59.05] (bootstrap over trials) |
+| compact24 | ucb | 4 | 56.17 [55.74, 56.61] (bootstrap over trials) | 3 | 59.78 [59.43, 60.12] (bootstrap over trials) |
+| compact24 | ucb_positive | 1 | 61.70 [61.53, 61.86] (bootstrap over trials) | 2 | 61.87 [61.71, 62.04] (bootstrap over trials) |
+| compact24 | expected_ucb | 2 | 61.45 [61.30, 61.60] (bootstrap over trials) | 1 | 62.17 [62.02, 62.32] (bootstrap over trials) |
+| n_init_1 | random | 3 | 58.71 [58.37, 59.05] (bootstrap over trials) | 3 | 58.71 [58.37, 59.05] (bootstrap over trials) |
+| n_init_1 | ucb | 4 | 56.17 [55.74, 56.61] (bootstrap over trials) | 4 | 56.17 [55.74, 56.61] (bootstrap over trials) |
+| n_init_1 | ucb_positive | 1 | 61.70 [61.53, 61.86] (bootstrap over trials) | 1 | 61.70 [61.53, 61.86] (bootstrap over trials) |
+| n_init_1 | expected_ucb | 2 | 61.45 [61.30, 61.60] (bootstrap over trials) | 2 | 61.45 [61.30, 61.60] (bootstrap over trials) |
+| n_init_3 | random | 3 | 58.71 [58.37, 59.05] (bootstrap over trials) | 3 | 58.93 [58.60, 59.25] (bootstrap over trials) |
+| n_init_3 | ucb | 4 | 56.17 [55.74, 56.61] (bootstrap over trials) | 4 | 56.63 [56.18, 57.07] (bootstrap over trials) |
+| n_init_3 | ucb_positive | 1 | 61.70 [61.53, 61.86] (bootstrap over trials) | 2 | 61.67 [61.48, 61.84] (bootstrap over trials) |
+| n_init_3 | expected_ucb | 2 | 61.45 [61.30, 61.60] (bootstrap over trials) | 1 | 61.67 [61.51, 61.82] (bootstrap over trials) |
+| n_init_5 | random | 3 | 58.71 [58.37, 59.05] (bootstrap over trials) | 3 | 58.91 [58.58, 59.22] (bootstrap over trials) |
+| n_init_5 | ucb | 4 | 56.17 [55.74, 56.61] (bootstrap over trials) | 4 | 57.32 [56.86, 57.77] (bootstrap over trials) |
+| n_init_5 | ucb_positive | 1 | 61.70 [61.53, 61.86] (bootstrap over trials) | 1 | 61.86 [61.71, 62.01] (bootstrap over trials) |
+| n_init_5 | expected_ucb | 2 | 61.45 [61.30, 61.60] (bootstrap over trials) | 2 | 61.78 [61.62, 61.94] (bootstrap over trials) |
+| n_init_10 | random | 3 | 58.71 [58.37, 59.05] (bootstrap over trials) | 3 | 58.73 [58.42, 59.05] (bootstrap over trials) |
+| n_init_10 | ucb | 4 | 56.17 [55.74, 56.61] (bootstrap over trials) | 4 | 58.31 [57.86, 58.75] (bootstrap over trials) |
+| n_init_10 | ucb_positive | 1 | 61.70 [61.53, 61.86] (bootstrap over trials) | 2 | 61.70 [61.55, 61.86] (bootstrap over trials) |
+| n_init_10 | expected_ucb | 2 | 61.45 [61.30, 61.60] (bootstrap over trials) | 1 | 61.88 [61.72, 62.04] (bootstrap over trials) |
+| n_init_15 | random | 3 | 58.71 [58.37, 59.05] (bootstrap over trials) | 4 | 58.60 [58.29, 58.92] (bootstrap over trials) |
+| n_init_15 | ucb | 4 | 56.17 [55.74, 56.61] (bootstrap over trials) | 3 | 58.87 [58.44, 59.30] (bootstrap over trials) |
+| n_init_15 | ucb_positive | 1 | 61.70 [61.53, 61.86] (bootstrap over trials) | 2 | 61.48 [61.31, 61.65] (bootstrap over trials) |
+| n_init_15 | expected_ucb | 2 | 61.45 [61.30, 61.60] (bootstrap over trials) | 1 | 61.68 [61.51, 61.84] (bootstrap over trials) |
 
 All six pairs, both studies, median paired AUC difference (C) and Holm-adjusted p. "SIGN CHANGED" is the criterion; "significance" is a flag only.
 
@@ -374,12 +439,48 @@ All six pairs, both studies, median paired AUC difference (C) and Holm-adjusted 
 | matern | ucb - ucb_positive | -5.92 [-6.45, -4.99] (bootstrap over trials) | 1.2e-33 | -0.10 [-0.39, 0.00] (bootstrap over trials) | 0.00075 |  |
 | matern | ucb - expected_ucb | -5.45 [-6.14, -4.83] (bootstrap over trials) | 1.5e-33 | -0.20 [-0.40, -0.04] (bootstrap over trials) | 0.00075 |  |
 | matern | ucb_positive - expected_ucb | +0.20 [0.03, 0.40] (bootstrap over trials) | 0.0033 | +0.00 [-0.11, 0.10] (bootstrap over trials) | 0.89 | zero in one study; significance |
+| compact24 | random - ucb | +2.36 [1.71, 3.02] (bootstrap over trials) | 2.9e-17 | -1.11 [-1.64, -0.54] (bootstrap over trials) | 3.9e-06 | SIGN CHANGED |
+| compact24 | random - ucb_positive | -2.95 [-3.37, -2.47] (bootstrap over trials) | 3e-28 | -3.16 [-3.75, -2.61] (bootstrap over trials) | 7.9e-29 |  |
+| compact24 | random - expected_ucb | -2.87 [-3.20, -2.36] (bootstrap over trials) | 2.2e-26 | -3.34 [-3.85, -2.88] (bootstrap over trials) | 1.7e-30 |  |
+| compact24 | ucb - ucb_positive | -5.92 [-6.45, -4.99] (bootstrap over trials) | 1.2e-33 | -1.90 [-2.28, -1.40] (bootstrap over trials) | 3.1e-23 |  |
+| compact24 | ucb - expected_ucb | -5.45 [-6.14, -4.83] (bootstrap over trials) | 1.5e-33 | -2.14 [-2.56, -1.65] (bootstrap over trials) | 4.8e-27 |  |
+| compact24 | ucb_positive - expected_ucb | +0.20 [0.03, 0.40] (bootstrap over trials) | 0.0033 | -0.31 [-0.50, -0.20] (bootstrap over trials) | 5.9e-05 | SIGN CHANGED |
+| n_init_1 | random - ucb | +2.36 [1.71, 3.02] (bootstrap over trials) | 2.9e-17 | +2.36 [1.71, 3.02] (bootstrap over trials) | 2.9e-17 |  |
+| n_init_1 | random - ucb_positive | -2.95 [-3.37, -2.47] (bootstrap over trials) | 3e-28 | -2.95 [-3.37, -2.47] (bootstrap over trials) | 3e-28 |  |
+| n_init_1 | random - expected_ucb | -2.87 [-3.20, -2.36] (bootstrap over trials) | 2.2e-26 | -2.87 [-3.20, -2.36] (bootstrap over trials) | 2.2e-26 |  |
+| n_init_1 | ucb - ucb_positive | -5.92 [-6.45, -4.99] (bootstrap over trials) | 1.2e-33 | -5.92 [-6.45, -4.99] (bootstrap over trials) | 1.2e-33 |  |
+| n_init_1 | ucb - expected_ucb | -5.45 [-6.14, -4.83] (bootstrap over trials) | 1.5e-33 | -5.45 [-6.14, -4.83] (bootstrap over trials) | 1.5e-33 |  |
+| n_init_1 | ucb_positive - expected_ucb | +0.20 [0.03, 0.40] (bootstrap over trials) | 0.0033 | +0.20 [0.03, 0.40] (bootstrap over trials) | 0.0033 |  |
+| n_init_3 | random - ucb | +2.36 [1.71, 3.02] (bootstrap over trials) | 2.9e-17 | +2.09 [1.30, 3.11] (bootstrap over trials) | 4e-14 |  |
+| n_init_3 | random - ucb_positive | -2.95 [-3.37, -2.47] (bootstrap over trials) | 3e-28 | -2.68 [-3.09, -2.35] (bootstrap over trials) | 4.4e-28 |  |
+| n_init_3 | random - expected_ucb | -2.87 [-3.20, -2.36] (bootstrap over trials) | 2.2e-26 | -2.79 [-3.22, -2.52] (bootstrap over trials) | 4.1e-28 |  |
+| n_init_3 | ucb - ucb_positive | -5.92 [-6.45, -4.99] (bootstrap over trials) | 1.2e-33 | -5.04 [-5.65, -4.49] (bootstrap over trials) | 4.6e-33 |  |
+| n_init_3 | ucb - expected_ucb | -5.45 [-6.14, -4.83] (bootstrap over trials) | 1.5e-33 | -5.18 [-5.79, -4.48] (bootstrap over trials) | 4.6e-33 |  |
+| n_init_3 | ucb_positive - expected_ucb | +0.20 [0.03, 0.40] (bootstrap over trials) | 0.0033 | +0.00 [-0.13, 0.12] (bootstrap over trials) | 0.92 | zero in one study; significance |
+| n_init_5 | random - ucb | +2.36 [1.71, 3.02] (bootstrap over trials) | 2.9e-17 | +1.22 [0.82, 1.96] (bootstrap over trials) | 2.2e-08 |  |
+| n_init_5 | random - ucb_positive | -2.95 [-3.37, -2.47] (bootstrap over trials) | 3e-28 | -2.88 [-3.13, -2.56] (bootstrap over trials) | 2.2e-30 |  |
+| n_init_5 | random - expected_ucb | -2.87 [-3.20, -2.36] (bootstrap over trials) | 2.2e-26 | -3.03 [-3.37, -2.54] (bootstrap over trials) | 1.8e-29 |  |
+| n_init_5 | ucb - ucb_positive | -5.92 [-6.45, -4.99] (bootstrap over trials) | 1.2e-33 | -4.32 [-4.96, -3.58] (bootstrap over trials) | 2e-33 |  |
+| n_init_5 | ucb - expected_ucb | -5.45 [-6.14, -4.83] (bootstrap over trials) | 1.5e-33 | -4.14 [-4.84, -3.57] (bootstrap over trials) | 2e-33 |  |
+| n_init_5 | ucb_positive - expected_ucb | +0.20 [0.03, 0.40] (bootstrap over trials) | 0.0033 | +0.04 [-0.11, 0.27] (bootstrap over trials) | 0.34 | significance |
+| n_init_10 | random - ucb | +2.36 [1.71, 3.02] (bootstrap over trials) | 2.9e-17 | +0.00 [-0.61, 0.60] (bootstrap over trials) | 0.15 | zero in one study; significance |
+| n_init_10 | random - ucb_positive | -2.95 [-3.37, -2.47] (bootstrap over trials) | 3e-28 | -3.11 [-3.46, -2.64] (bootstrap over trials) | 7.4e-32 |  |
+| n_init_10 | random - expected_ucb | -2.87 [-3.20, -2.36] (bootstrap over trials) | 2.2e-26 | -3.10 [-3.61, -2.80] (bootstrap over trials) | 5.5e-32 |  |
+| n_init_10 | ucb - ucb_positive | -5.92 [-6.45, -4.99] (bootstrap over trials) | 1.2e-33 | -3.17 [-3.84, -2.52] (bootstrap over trials) | 1.9e-32 |  |
+| n_init_10 | ucb - expected_ucb | -5.45 [-6.14, -4.83] (bootstrap over trials) | 1.5e-33 | -3.27 [-3.77, -2.62] (bootstrap over trials) | 3.4e-33 |  |
+| n_init_10 | ucb_positive - expected_ucb | +0.20 [0.03, 0.40] (bootstrap over trials) | 0.0033 | -0.18 [-0.30, -0.04] (bootstrap over trials) | 0.0035 | SIGN CHANGED |
+| n_init_15 | random - ucb | +2.36 [1.71, 3.02] (bootstrap over trials) | 2.9e-17 | -0.64 [-1.14, -0.13] (bootstrap over trials) | 0.019 | SIGN CHANGED |
+| n_init_15 | random - ucb_positive | -2.95 [-3.37, -2.47] (bootstrap over trials) | 3e-28 | -2.79 [-3.26, -2.38] (bootstrap over trials) | 2.8e-31 |  |
+| n_init_15 | random - expected_ucb | -2.87 [-3.20, -2.36] (bootstrap over trials) | 2.2e-26 | -3.14 [-3.57, -2.47] (bootstrap over trials) | 2.5e-32 |  |
+| n_init_15 | ucb - ucb_positive | -5.92 [-6.45, -4.99] (bootstrap over trials) | 1.2e-33 | -1.95 [-2.41, -1.43] (bootstrap over trials) | 3.1e-33 |  |
+| n_init_15 | ucb - expected_ucb | -5.45 [-6.14, -4.83] (bootstrap over trials) | 1.5e-33 | -2.04 [-2.57, -1.67] (bootstrap over trials) | 1.8e-33 |  |
+| n_init_15 | ucb_positive - expected_ucb | +0.20 [0.03, 0.40] (bootstrap over trials) | 0.0033 | -0.19 [-0.25, -0.11] (bootstrap over trials) | 2e-06 | SIGN CHANGED |
 
-**Reading the criterion.** 0 of the 1 sign changes are in a pair whose main-study interval already contains zero (none). A near-tie can change sign by chance, so read each sign change beside its two intervals.
+The N_init = 1 run reproduces the main study on the same seeds bit for bit, as it must.
+
+**Reading the criterion.** 0 of the 6 sign changes are in a pair whose main-study interval already contains zero (none). A near-tie can change sign by chance, so read each sign change beside its two intervals.
 
 In the Matern run, 9% of 58,401 regressor fits have noise_level at its lower bound and 0% have the length scale at its upper bound (descriptive counts, no inference).
-
-Not completed when this report was built: compact24, n_init_1, n_init_3, n_init_5, n_init_10, n_init_15.
 
 ## Runtime
 
@@ -400,12 +501,19 @@ Recorded wall times (from settings.json; "not recorded" for runs that predate re
 
 | Run | n_jobs | Wall seconds |
 |---|---|---|
-| main study | 6 | not recorded |
-| sensitivity matern | not recorded | not recorded |
+| main study | 6 | simulation 4238.9, simulation_statistics 67.8, model_quality 303.4, total 4610.1 |
+| sensitivity matern | 6 | simulation 1236.6, simulation_statistics 13.4, comparison 3.7, total 1253.6 |
+| sensitivity compact24 | 6 | simulation 484.1, simulation_statistics 13.5, comparison 3.2, total 500.8 |
+| sensitivity n_init_1 | 6 | simulation 735.3, simulation_statistics 13.3, comparison 3.2, total 751.8 |
+| sensitivity n_init_3 | 6 | simulation 792.4, simulation_statistics 13.0, comparison 3.2, total 808.6 |
+| sensitivity n_init_5 | 6 | simulation 721.5, simulation_statistics 13.0, comparison 3.2, total 737.7 |
+| sensitivity n_init_10 | 6 | simulation 699.9, simulation_statistics 12.7, comparison 3.2, total 715.8 |
+| sensitivity n_init_15 | 6 | simulation 675.7, simulation_statistics 12.7, comparison 3.3, total 691.7 |
 
 ## Reproducing
 
     python -m src.main --out results --n-jobs 6
     python -m src.main --sensitivity all --main-results results --out results --n-jobs 6
+    python tools/build_report.py . . --compare-with results_untraceable
 
 A run with any other size is labelled a smoke run.
