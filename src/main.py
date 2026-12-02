@@ -11,12 +11,16 @@ too unless --skip-model-quality is given. The work is done by src/run.py.
 
 runs the reduced-trial sensitivity checks (spec 3.6) and compares each with a
 finished main study. Strategies, seeds and N_init are then fixed by the spec.
+
+Every run's settings.json records its start and end time, the wall time of each
+phase, the commit, any uncommitted code changes and the library versions.
 """
 
 from __future__ import annotations
 
 import argparse
 import logging
+import time
 from pathlib import Path
 
 from src import diagnostics
@@ -83,17 +87,23 @@ def main(argv: list[str] | None = None) -> int:
                                 budget=args.budget, n_jobs=args.n_jobs)
         return 0
     features = encode(study.blocks, study.polymorphic_positions, study.alignment)
+    label = run.MAIN_STUDY if run.is_main_study(vars(args)) else run.SMOKE_RUN
+    settings = {"strategies": args.strategies, "trials": args.trials, "budget": args.budget, "n_init": args.n_init,
+                "seed": args.seed, "n_jobs": args.n_jobs, "kernel": DOT_PRODUCT, "encoding": "one_hot_746"}
+    started_at, start = run.now(), time.perf_counter()
+    run.write_settings(args.out, label, settings, started_at=started_at)
     by_strategy = run.run_simulation(study, features, strategies=args.strategies, trials=args.trials,
                                      budget=args.budget, seed=args.seed, n_init=args.n_init, n_jobs=args.n_jobs)
-    label = run.MAIN_STUDY if run.is_main_study(vars(args)) else run.SMOKE_RUN
-    run.write_settings(args.out, label, {"strategies": args.strategies, "trials": args.trials, "budget": args.budget,
-                                         "n_init": args.n_init, "seed": args.seed, "n_jobs": args.n_jobs,
-                                         "kernel": DOT_PRODUCT, "encoding": "one_hot_746"})
+    wall = {"simulation": time.perf_counter() - start}
+    written = time.perf_counter()
     run.write_simulation_results(by_strategy, args.out, args.seed, label)
     for name, trajectories in by_strategy.items():
         print(diagnostics.summary_line(name, trajectories, seed=args.seed), flush=True)
+    wall["simulation_statistics"] = time.perf_counter() - written
     if not args.skip_model_quality:
-        run.write_model_quality(study, features, args.out)
+        wall["model_quality"] = run.write_model_quality(study, features, args.out)
+    wall["total"] = time.perf_counter() - start
+    run.write_settings(args.out, label, settings, started_at=started_at, wall_seconds=wall)
     return 0
 
 

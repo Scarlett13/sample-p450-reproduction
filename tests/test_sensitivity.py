@@ -1,6 +1,7 @@
 """Tests for src/sensitivity.py and the code its runs need (spec 2.2, 2.3, 3.6)."""
 
 import inspect
+import json
 from pathlib import Path
 
 import numpy as np
@@ -331,6 +332,9 @@ def test_sensitivity_run_writes_labelled_results(main_run, study, tmp_path, name
     assert (folder / "comparison.txt").read_text(encoding="utf-8").startswith(label)
     assert len(pd.read_csv(folder / "pair_changes.csv")) == 6
     assert sorted(pd.read_csv(folder / "trajectories.csv")["seed"].unique()) == [0, 1, 2]
+    settings = json.loads((folder / "settings.json").read_text(encoding="utf-8"))
+    assert settings["status"] == "complete" and settings["provenance"] == run.provenance()
+    assert set(settings["wall_seconds"]) == {"simulation", "simulation_statistics", "comparison", "total"}
 
 
 def test_official_run_refuses_a_main_run_that_is_not_the_main_study(main_run, study, tmp_path, monkeypatch) -> None:

@@ -1,8 +1,11 @@
 """Tests for src/plots.py and the CLI in src/main.py."""
 
+import importlib.metadata
 import json
+import platform
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -122,7 +125,9 @@ def test_model_quality_files_have_their_own_label_and_the_named_gap(tmp_path: Pa
         f, s, models=("baseline",)))
     monkeypatch.setattr(plots, "plot_model_quality", lambda *args: None)
     study = load_study_set(ROOT / "data")
-    run.write_model_quality(study, encode(study.blocks, study.polymorphic_positions, study.alignment), tmp_path)
+    seconds = run.write_model_quality(study, encode(study.blocks, study.polymorphic_positions, study.alignment),
+                                      tmp_path)
+    assert seconds > 0
     names = {path.name for path in tmp_path.glob("*.csv")}
     assert {"leaky_gap.csv", "model_quality_fits.csv", "model_quality_block_holdout.csv"} <= names
     for name in names:
@@ -187,6 +192,7 @@ def test_cli_end_to_end_in_a_second_process(tmp_path: Path) -> None:
     settings = json.loads((out / "settings.json").read_text(encoding="utf-8"))
     assert settings["bootstrap_resamples"] == 10_000 and settings["bootstrap_method"] == "percentile"
     assert settings["bootstrap_seed"] == 4 and settings["label"] == run.SMOKE_RUN
+    _assert_complete_provenance(settings, phases={"simulation", "simulation_statistics", "total"})
     # one end-of-run summary line per strategy; Random fits no GP
     lines = completed.stdout.splitlines()
     assert "random: 0 GP fits (this strategy fits no model)" in lines
@@ -199,3 +205,48 @@ def test_cli_end_to_end_in_a_second_process(tmp_path: Path) -> None:
         assert (out / name).exists(), name
     for name in ("primary_curve.png", "noise_lower_bound_by_round.png", "median_sigma_by_round.png"):
         assert _is_png(out / name), name
+
+
+def _assert_complete_provenance(settings: dict, phases: set[str]) -> None:
+    """A finished run says when it ran, how long each phase took, and what code produced it."""
+    assert settings["status"] == "complete"
+    started, finished = (datetime.fromisoformat(settings[key]) for key in ("started_at", "finished_at"))
+    assert started.tzinfo is not None and started <= finished
+    wall = settings["wall_seconds"]
+    assert set(wall) == phases and all(value > 0 for value in wall.values())
+    assert wall["total"] >= max(value for key, value in wall.items() if key != "total")
+    assert settings["provenance"] == run.provenance()
+
+
+def test_provenance_names_the_commit_the_code_state_and_the_libraries() -> None:
+    record = run.provenance()
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    assert record["commit"] == head and len(head) == 40
+    status = subprocess.run(["git", "status", "--porcelain", "--", "src", "tests", "pyproject.toml"], cwd=ROOT,
+                            capture_output=True, text=True).stdout.splitlines()
+    assert record["uncommitted_code_changes"] == status
+    assert record["python"] == platform.python_version()
+    assert list(record["libraries"]) == list(run.LIBRARIES)
+    assert set(run.LIBRARIES) >= {"numpy", "scipy", "scikit-learn", "pandas", "matplotlib", "joblib", "threadpoolctl"}
+    for name, version in record["libraries"].items():
+        assert version == importlib.metadata.version(name)
+
+
+def test_provenance_outside_a_git_checkout_says_not_available(tmp_path: Path) -> None:
+    record = run.provenance(tmp_path)
+    assert record["commit"] == "not available"
+    assert record["uncommitted_code_changes"] == "not available"
+    assert record["python"] == platform.python_version()
+
+
+def test_settings_are_on_disk_before_the_run_finishes(tmp_path: Path, monkeypatch) -> None:
+    """A crashed or interrupted run still leaves its start time and provenance behind."""
+    def crash(*args, **kwargs):
+        raise RuntimeError("interrupted")
+
+    monkeypatch.setattr(run, "run_simulation", crash)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        main.main(["--trials", "2", "--budget", "4", "--out", str(tmp_path), "--skip-model-quality"])
+    settings = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
+    assert settings["status"] == "running" and settings["finished_at"] is None
+    assert settings["wall_seconds"] == {} and settings["provenance"]["commit"] == run.provenance()["commit"]

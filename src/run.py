@@ -9,11 +9,15 @@ n_jobs, so results are bit-identical for any value.
 
 from __future__ import annotations
 
+import importlib.metadata
 import json
 import logging
+import platform
+import subprocess
 import time
 from collections.abc import Sequence
 from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -35,6 +39,9 @@ from src.simulate import Trajectory, run_trial
 
 MAIN_STUDY, SMOKE_RUN = "main study", "SMOKE RUN, not a result"
 MODEL_QUALITY = "model-quality study, complete (seeds 0-9)"
+NOT_AVAILABLE = "not available"
+ROOT = Path(__file__).resolve().parent.parent
+LIBRARIES = ("numpy", "scipy", "scikit-learn", "pandas", "matplotlib", "joblib", "threadpoolctl")
 
 FLOAT_COLUMNS = ("t50", "best_t50", "median_sigma")
 
@@ -88,11 +95,55 @@ def is_main_study(settings: dict) -> bool:
         and list(settings["strategies"]) == list(STRATEGIES)
 
 
-def write_settings(out: Path, label: str, settings: dict) -> None:
-    """Everything needed to rerun and read these results, bootstrap settings included (spec 2.7)."""
+def _git(root: Path, *arguments: str) -> list[str] | None:
+    """Output lines of a git command run in root; None when git or the checkout is not there."""
+    try:
+        completed = subprocess.run(["git", *arguments], cwd=root, capture_output=True, text=True,
+                                   encoding="utf-8", check=False)
+    except OSError:
+        return None
+    return completed.stdout.splitlines() if completed.returncode == 0 else None
+
+
+def provenance(root: Path = ROOT) -> dict:
+    """What produced the results: commit, uncommitted code changes, Python and library versions.
+
+    uncommitted_code_changes lists git's status lines for src/, tests/ and
+    pyproject.toml; an empty list means the commit is exactly the code that ran.
+    """
+    head = _git(root, "rev-parse", "HEAD")
+    status = _git(root, "status", "--porcelain", "--", "src", "tests", "pyproject.toml")
+    libraries = {}
+    for name in LIBRARIES:
+        try:
+            libraries[name] = importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:
+            libraries[name] = NOT_AVAILABLE
+    return {"commit": head[0] if head else NOT_AVAILABLE,
+            "uncommitted_code_changes": status if status is not None else NOT_AVAILABLE,
+            "python": platform.python_version(), "libraries": libraries, "platform": platform.platform()}
+
+
+def now() -> str:
+    """The local time with its UTC offset, to the second."""
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def write_settings(out: Path, label: str, settings: dict, *, started_at: str,
+                   wall_seconds: dict[str, float] | None = None) -> None:
+    """Everything needed to rerun and read these results (spec 2.7), and what produced them.
+
+    Written once when the run starts (status "running") and again when it ends
+    (status "complete", with the wall time of each phase), so an interrupted
+    run still leaves its start time and provenance behind.
+    """
     everything = {"label": label, **settings, "bootstrap_resamples": N_RESAMPLES,
                   "bootstrap_method": "percentile", "bootstrap_unit": "trials (whole trials resampled)",
-                  "bootstrap_seed": settings["seed"], "confidence_level": CI_LEVEL}
+                  "bootstrap_seed": settings["seed"], "confidence_level": CI_LEVEL,
+                  "status": "running" if wall_seconds is None else "complete", "started_at": started_at,
+                  "finished_at": None if wall_seconds is None else now(),
+                  "wall_seconds": {key: round(value, 1) for key, value in (wall_seconds or {}).items()},
+                  "provenance": provenance()}
     with open(out / "settings.json", "w", encoding="utf-8", newline="\n") as handle:
         json.dump(everything, handle, indent=2)
         handle.write("\n")
@@ -181,11 +232,13 @@ def write_simulation_results(by_strategy: dict[str, list[Trajectory]], out: Path
     _write_diagnostics(by_strategy, out, seed, label)
 
 
-def write_model_quality(study: StudySet, features: np.ndarray, out: Path) -> None:
+def write_model_quality(study: StudySet, features: np.ndarray, out: Path) -> float:
     """The three splits, the named leaky gap, and every model-quality fit (spec 2.1, 2.3).
 
-    The study always runs in full, whatever --trials is, so it has its own label.
+    The study always runs in full, whatever --trials is, so it has its own
+    label. Returns its wall time in seconds.
     """
+    start = time.perf_counter()
     label = MODEL_QUALITY
     with threadpool_limits(limits=1):
         grouped = evaluate_cv(features, study, "buffered_grouped_cv")
@@ -212,6 +265,7 @@ def write_model_quality(study: StudySet, features: np.ndarray, out: Path) -> Non
     headline = pd.DataFrame(summaries)
     plots.plot_model_quality(headline[headline["metric"].isin(["balanced_accuracy", "auroc", "pearson_r"])],
                              out / "model_quality.png")
+    return time.perf_counter() - start
 
 
 # --- sensitivity runs (spec 3.6) --------------------------------------------------
@@ -246,12 +300,16 @@ def run_sensitivity(
     folder = out / "sensitivity" / config.name
     folder.mkdir(parents=True, exist_ok=True)
     logger.info("%s", label)
+    settings = {**asdict(config), "strategies": list(STRATEGIES), "trials": trials, "budget": budget,
+                "seed": seed, "n_jobs": n_jobs, "main_results": str(main_dir)}
+    started_at, start = now(), time.perf_counter()
+    write_settings(folder, label, settings, started_at=started_at)
     by_strategy = run_simulation(study, sensitivity.features_for(config, study), strategies=list(STRATEGIES),
                                  trials=trials, budget=budget, seed=seed, n_init=config.n_init, n_jobs=n_jobs,
                                  kernel=config.kernel)
-    write_settings(folder, label, {**asdict(config), "strategies": list(STRATEGIES), "trials": trials,
-                                   "budget": budget, "seed": seed, "main_results": str(main_dir)})
+    simulated = time.perf_counter()
     write_simulation_results(by_strategy, folder, seed, label)
+    written = time.perf_counter()
     comparison = sensitivity.compare(read_trajectories(main_dir), by_strategy, seed=seed)
     _write([flat_row(row) for row in comparison.ranking], folder / "ranking.csv", label)
     _write([{**flat_row(pair), "ranking_moved": comparison.ranking_moved} for pair in comparison.pairs],
@@ -259,5 +317,9 @@ def run_sensitivity(
     text = sensitivity.comparison_text(comparison, label)
     with open(folder / "comparison.txt", "w", encoding="utf-8", newline="\n") as handle:
         handle.write(text)
+    end = time.perf_counter()
+    write_settings(folder, label, settings, started_at=started_at, wall_seconds={
+        "simulation": simulated - start, "simulation_statistics": written - simulated,
+        "comparison": end - written, "total": end - start})
     print(text, flush=True)
     return comparison
