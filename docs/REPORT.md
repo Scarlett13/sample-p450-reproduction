@@ -1,12 +1,23 @@
 # Report
 
-**Status.** The simulation numbers below come from a 20-trial run labelled
-"SMOKE RUN, not a result". They show that the pipeline works; they are not results. The
-1,000-trial study and the 200-trial sensitivity runs have not been run yet. The
-model-quality section is complete: it does not depend on the number of trials.
-The result tables were read from `results/smoke20` by a script. Figures in the
+**WARNING: UNTRACEABLE RESULTS.** main study, sensitivity matern cannot be traced to a commit; see Traceability below.
+
+**Status.** The simulation numbers below come from the 1,000-trial main study.
+The model-quality section is complete: it does not depend on the number of trials.
+The result tables were read from `results` by a script. Figures in the
 text that come from elsewhere (the full-data kernel fit, the Matern MAEs, the
 n_jobs timing table) are earlier one-off measurements and say so.
+
+## Traceability
+
+A result is traceable when the run recorded its commit and nothing under src/, tests/,
+data/ or pyproject.toml differed from it. Runs refuse to start otherwise, unless
+--allow-dirty is passed; this table records which results that applies to.
+
+| Result | Traceable | Code state | Commit | --allow-dirty |
+|---|---|---|---|---|
+| main study | **WARNING: UNTRACEABLE RESULT** | untraceable: settings.json records no commit (the run predates provenance recording) | not available | not recorded |
+| sensitivity matern | **WARNING: UNTRACEABLE RESULT** | untraceable: settings.json records no commit (the run predates provenance recording) | not available | not recorded |
 
 ## How to read the intervals
 
@@ -123,7 +134,7 @@ Split-to-split variation only.
 Every one of the 892 model-quality fits is recorded in `model_quality_fits.csv`
 and logged at INFO. ConvergenceWarnings caught: 0.
 
-## Simulation (20 trials per strategy, SMOKE RUN, not a result)
+## Simulation (1000 trials per strategy, main study)
 
 Rounds before a trial's first active count as 39.2 C. `primary_curve.png` has the
 primary panel, the reference-style secondary panel (only trials that have found
@@ -133,14 +144,14 @@ an active) and the number of trials behind each of its points.
 
 | Statistic | Role | Strategy | Mean | Interval |
 |---|---|---|---|---|
-| area under the best-so-far curve (C) | primary | random | 59.09 | [57.96, 60.16] (bootstrap over trials) |
-| area under the best-so-far curve (C) | primary | ucb | 55.98 | [54.74, 57.31] (bootstrap over trials) |
-| area under the best-so-far curve (C) | primary | ucb_positive | 62.01 | [61.58, 62.44] (bootstrap over trials) |
-| area under the best-so-far curve (C) | primary | expected_ucb | 61.39 | [60.83, 61.94] (bootstrap over trials) |
-| final best T50 (C) | secondary | random | 61.75 | [60.75, 62.68] (bootstrap over trials) |
-| final best T50 (C) | secondary | ucb | 60.38 | [58.17, 62.42] (bootstrap over trials) |
-| final best T50 (C) | secondary | ucb_positive | 64.40 | [64.40, 64.40] (bootstrap over trials) |
-| final best T50 (C) | secondary | expected_ucb | 64.40 | [64.40, 64.40] (bootstrap over trials) |
+| area under the best-so-far curve (C) | primary | random | 58.61 | [58.46, 58.75] (bootstrap over trials) |
+| area under the best-so-far curve (C) | primary | ucb | 56.18 | [55.99, 56.36] (bootstrap over trials) |
+| area under the best-so-far curve (C) | primary | ucb_positive | 61.62 | [61.55, 61.69] (bootstrap over trials) |
+| area under the best-so-far curve (C) | primary | expected_ucb | 61.45 | [61.37, 61.52] (bootstrap over trials) |
+| final best T50 (C) | secondary | random | 61.51 | [61.37, 61.64] (bootstrap over trials) |
+| final best T50 (C) | secondary | ucb | 61.50 | [61.25, 61.74] (bootstrap over trials) |
+| final best T50 (C) | secondary | ucb_positive | 64.39 | [64.38, 64.40] (bootstrap over trials) |
+| final best T50 (C) | secondary | expected_ucb | 64.39 | [64.39, 64.40] (bootstrap over trials) |
 
 ### Primary paired test: area under the best-so-far curve (C)
 
@@ -149,12 +160,12 @@ ties, one Holm family of six.
 
 | Pair | Median difference | Interval | Ties | p (Pratt) | p Holm | p (drop zeros) | p Holm (drop zeros) | Rules disagree |
 |---|---|---|---|---|---|---|---|---|
-| random - ucb | +3.75 | [2.36, 6.24] (bootstrap over trials) | 0/20 | 0.0014 | 0.0029 | 0.0014 | 0.0029 | no |
-| random - ucb_positive | -2.63 | [-4.34, -1.38] (bootstrap over trials) | 0/20 | 4.8e-05 | 0.00029 | 4.8e-05 | 0.00029 | no |
-| random - expected_ucb | -1.88 | [-2.64, -1.08] (bootstrap over trials) | 0/20 | 0.00021 | 0.00063 | 0.00021 | 0.00063 | no |
-| ucb - ucb_positive | -6.07 | [-7.74, -4.44] (bootstrap over trials) | 0/20 | 8.8e-05 | 0.00044 | 8.8e-05 | 0.00044 | no |
-| ucb - expected_ucb | -5.28 | [-7.24, -3.81] (bootstrap over trials) | 0/20 | 0.0001 | 0.00044 | 0.0001 | 0.00044 | no |
-| ucb_positive - expected_ucb | +0.19 | [-0.37, 1.35] (bootstrap over trials) | 0/20 | 0.17 | 0.17 | 0.17 | 0.17 | no |
+| random - ucb | +2.45 | [2.12, 2.72] (bootstrap over trials) | 4/1000 | 7.9e-78 | 1.6e-77 | 7e-78 | 1.4e-77 | no |
+| random - ucb_positive | -3.11 | [-3.33, -2.91] (bootstrap over trials) | 3/1000 | 5.5e-140 | 2.2e-139 | 7.7e-140 | 3.1e-139 | no |
+| random - expected_ucb | -2.83 | [-3.03, -2.63] (bootstrap over trials) | 4/1000 | 2e-132 | 6e-132 | 3e-132 | 9e-132 | no |
+| ucb - ucb_positive | -5.66 | [-5.96, -5.42] (bootstrap over trials) | 3/1000 | 3.9e-164 | 2.4e-163 | 1e-163 | 6.2e-163 | no |
+| ucb - expected_ucb | -5.39 | [-5.58, -5.15] (bootstrap over trials) | 3/1000 | 5.9e-164 | 3e-163 | 1.5e-163 | 7.7e-163 | no |
+| ucb_positive - expected_ucb | +0.13 | [0.04, 0.24] (bootstrap over trials) | 5/1000 | 1.2e-05 | 1.2e-05 | 1.2e-05 | 1.2e-05 | no |
 
 ### Secondary: final best T50 (C), own Holm family
 
@@ -163,12 +174,12 @@ seed has p = 1.
 
 | Pair | Median difference | Interval | Ties | p (Pratt) | p Holm | p (drop zeros) | p Holm (drop zeros) | Rules disagree |
 |---|---|---|---|---|---|---|---|---|
-| random - ucb | +0.00 | [-2.00, 4.30] (bootstrap over trials) | 2/20 | 0.60 | 1.00 | 0.54 | 1.00 | no |
-| random - ucb_positive | -2.00 | [-3.65, -1.20] (bootstrap over trials) | 4/20 | 0.00017 | 0.001 | 0.00041 | 0.0025 | no |
-| random - expected_ucb | -2.00 | [-3.65, -1.20] (bootstrap over trials) | 4/20 | 0.00017 | 0.001 | 0.00041 | 0.0025 | no |
-| ucb - ucb_positive | -0.60 | [-8.45, 0.00] (bootstrap over trials) | 10/20 | 0.0019 | 0.0075 | 0.0049 | 0.02 | no |
-| ucb - expected_ucb | -0.60 | [-8.45, 0.00] (bootstrap over trials) | 10/20 | 0.0019 | 0.0075 | 0.0049 | 0.02 | no |
-| ucb_positive - expected_ucb | +0.00 | [0.00, 0.00] (bootstrap over trials) | 20/20 | 1.00 | 1.00 | 1.00 | 1.00 | no |
+| random - ucb | -1.20 | [-1.20, 0.00] (bootstrap over trials) | 125/1000 | 0.046 | 0.091 | 0.31 | 0.57 | no |
+| random - ucb_positive | -2.90 | [-2.90, -2.90] (bootstrap over trials) | 197/1000 | 1.5e-153 | 7.5e-153 | 2.2e-133 | 1.1e-132 | no |
+| random - expected_ucb | -2.90 | [-2.90, -2.90] (bootstrap over trials) | 193/1000 | 5.6e-154 | 3.3e-153 | 5e-134 | 3e-133 | no |
+| ucb - ucb_positive | -1.20 | [-1.20, 0.00] (bootstrap over trials) | 494/1000 | 1.6e-107 | 6.5e-107 | 4.6e-85 | 1.8e-84 | no |
+| ucb - expected_ucb | -1.20 | [-1.20, 0.00] (bootstrap over trials) | 494/1000 | 6.3e-107 | 1.9e-106 | 5.2e-85 | 1.8e-84 | no |
+| ucb_positive - expected_ucb | +0.00 | [0.00, 0.00] (bootstrap over trials) | 986/1000 | 0.29 | 0.29 | 0.29 | 0.57 | no |
 
 In this run the two rules agree on every pair.
 
@@ -178,31 +189,31 @@ The number of experiments to a target is censored, so it gets no rank test.
 
 | Target | Pair (A - B) | only A | only B | Difference in fraction | Interval | p | p Holm |
 |---|---|---|---|---|---|---|---|
-| 61.88 | random - ucb | 5 | 5 | +0.00 | [-0.30, 0.30] (bootstrap over trials) | 1.00 | 1.00 |
-| 61.88 | random - ucb_positive | 0 | 8 | -0.40 | [-0.60, -0.20] (bootstrap over trials) | 0.0078 | 0.047 |
-| 61.88 | random - expected_ucb | 0 | 8 | -0.40 | [-0.60, -0.20] (bootstrap over trials) | 0.0078 | 0.047 |
-| 61.88 | ucb - ucb_positive | 0 | 8 | -0.40 | [-0.60, -0.20] (bootstrap over trials) | 0.0078 | 0.047 |
-| 61.88 | ucb - expected_ucb | 0 | 8 | -0.40 | [-0.60, -0.20] (bootstrap over trials) | 0.0078 | 0.047 |
+| 61.88 | random - ucb | 143 | 371 | -0.23 | [-0.27, -0.19] (bootstrap over trials) | 2.3e-24 | 4.6e-24 |
+| 61.88 | random - ucb_positive | 0 | 544 | -0.54 | [-0.57, -0.51] (bootstrap over trials) | 3.5e-164 | 2.1e-163 |
+| 61.88 | random - expected_ucb | 0 | 544 | -0.54 | [-0.57, -0.51] (bootstrap over trials) | 3.5e-164 | 2.1e-163 |
+| 61.88 | ucb - ucb_positive | 0 | 316 | -0.32 | [-0.34, -0.29] (bootstrap over trials) | 1.5e-95 | 6e-95 |
+| 61.88 | ucb - expected_ucb | 0 | 316 | -0.32 | [-0.34, -0.29] (bootstrap over trials) | 1.5e-95 | 6e-95 |
 | 61.88 | ucb_positive - expected_ucb | 0 | 0 | +0.00 | [0.00, 0.00] (bootstrap over trials) | 1.00 | 1.00 |
-| 58.80 | random - ucb | 7 | 2 | +0.25 | [-0.05, 0.50] (bootstrap over trials) | 0.18 | 0.72 |
-| 58.80 | random - ucb_positive | 0 | 3 | -0.15 | [-0.30, 0.00] (bootstrap over trials) | 0.25 | 0.75 |
-| 58.80 | random - expected_ucb | 0 | 3 | -0.15 | [-0.30, 0.00] (bootstrap over trials) | 0.25 | 0.75 |
-| 58.80 | ucb - ucb_positive | 0 | 8 | -0.40 | [-0.60, -0.20] (bootstrap over trials) | 0.0078 | 0.047 |
-| 58.80 | ucb - expected_ucb | 0 | 8 | -0.40 | [-0.60, -0.20] (bootstrap over trials) | 0.0078 | 0.047 |
+| 58.80 | random - ucb | 217 | 83 | +0.13 | [0.10, 0.17] (bootstrap over trials) | 5.6e-15 | 1.1e-14 |
+| 58.80 | random - ucb_positive | 0 | 110 | -0.11 | [-0.13, -0.09] (bootstrap over trials) | 1.5e-33 | 6.2e-33 |
+| 58.80 | random - expected_ucb | 0 | 110 | -0.11 | [-0.13, -0.09] (bootstrap over trials) | 1.5e-33 | 6.2e-33 |
+| 58.80 | ucb - ucb_positive | 0 | 244 | -0.24 | [-0.27, -0.22] (bootstrap over trials) | 7.1e-74 | 4.2e-73 |
+| 58.80 | ucb - expected_ucb | 0 | 244 | -0.24 | [-0.27, -0.22] (bootstrap over trials) | 7.1e-74 | 4.2e-73 |
 | 58.80 | ucb_positive - expected_ucb | 0 | 0 | +0.00 | [0.00, 0.00] (bootstrap over trials) | 1.00 | 1.00 |
 
 ### Experiments to each target
 
 | Strategy | Target | n_reached | Fraction | Median among reachers | Interval of the median |
 |---|---|---|---|---|---|
-| random | 61.88 | 12/20 | 0.60 [0.39, 0.78] (Wilson over trials) | 51.0 | too few to summarise (n_reached < 20) |
-| random | 58.80 | 17/20 | 0.85 [0.64, 0.95] (Wilson over trials) | 27.0 | too few to summarise (n_reached < 20) |
-| ucb | 61.88 | 12/20 | 0.60 [0.39, 0.78] (Wilson over trials) | 71.0 | too few to summarise (n_reached < 20) |
-| ucb | 58.80 | 12/20 | 0.60 [0.39, 0.78] (Wilson over trials) | 64.5 | too few to summarise (n_reached < 20) |
-| ucb_positive | 61.88 | 20/20 | 1.00 [0.84, 1.00] (Wilson over trials) | 24.0 | [15.5, 29.5] (bootstrap over trials) |
-| ucb_positive | 58.80 | 20/20 | 1.00 [0.84, 1.00] (Wilson over trials) | 18.5 | [14.5, 23.5] (bootstrap over trials) |
-| expected_ucb | 61.88 | 20/20 | 1.00 [0.84, 1.00] (Wilson over trials) | 24.5 | [21.5, 39.5] (bootstrap over trials) |
-| expected_ucb | 58.80 | 20/20 | 1.00 [0.84, 1.00] (Wilson over trials) | 21.0 | [16.5, 30.5] (bootstrap over trials) |
+| random | 61.88 | 456/1000 | 0.46 [0.43, 0.49] (Wilson over trials) | 42.0 | [39.0, 47.0] (bootstrap over trials) |
+| random | 58.80 | 890/1000 | 0.89 [0.87, 0.91] (Wilson over trials) | 31.0 | [29.0, 33.0] (bootstrap over trials) |
+| ucb | 61.88 | 684/1000 | 0.68 [0.65, 0.71] (Wilson over trials) | 75.5 | [74.0, 77.0] (bootstrap over trials) |
+| ucb | 58.80 | 756/1000 | 0.76 [0.73, 0.78] (Wilson over trials) | 66.0 | [63.5, 69.0] (bootstrap over trials) |
+| ucb_positive | 61.88 | 1000/1000 | 1.00 [1.00, 1.00] (Wilson over trials) | 26.0 | [25.0, 27.0] (bootstrap over trials) |
+| ucb_positive | 58.80 | 1000/1000 | 1.00 [1.00, 1.00] (Wilson over trials) | 20.0 | [19.0, 21.0] (bootstrap over trials) |
+| expected_ucb | 61.88 | 1000/1000 | 1.00 [1.00, 1.00] (Wilson over trials) | 26.0 | [25.0, 27.0] (bootstrap over trials) |
+| expected_ucb | 58.80 | 1000/1000 | 1.00 [1.00, 1.00] (Wilson over trials) | 21.0 | [20.0, 22.0] (bootstrap over trials) |
 
 ### Fallbacks and blind start
 
@@ -211,71 +222,71 @@ before the first active is 1.76 (spec 2.5). Per-trial values: `fallbacks_per_tri
 
 | Strategy | Quantity | Value | Interval | n |
 |---|---|---|---|---|
-| random | fraction of trials that never found an active | 0.00 | [0.00, 0.16] (Wilson over trials) | 20 |
-| random | rounds before the first active, mean over trials that found one | 1.35 | [0.60, 2.25] (bootstrap over trials) | 20 |
-| random | rounds before the first active, median over trials that found one | 1.00 | [0.00, 1.50] (bootstrap over trials) | 20 |
-| ucb | fraction of trials that never found an active | 0.00 | [0.00, 0.16] (Wilson over trials) | 20 |
-| ucb | rounds before the first active, mean over trials that found one | 1.35 | [0.60, 2.25] (bootstrap over trials) | 20 |
-| ucb | rounds before the first active, median over trials that found one | 1.00 | [0.00, 1.50] (bootstrap over trials) | 20 |
-| ucb | NO_ACTIVE_YET: mean rounds per trial | 1.35 | [0.60, 2.25] (bootstrap over trials) | 20 |
-| ucb | NO_ACTIVE_YET: fraction of trials in which it ever fired | 0.55 | [0.34, 0.74] (Wilson over trials) | 20 |
-| ucb | ALL_ACTIVE: mean rounds per trial | 0.00 | [0.00, 0.00] (bootstrap over trials) | 20 |
-| ucb | ALL_ACTIVE: fraction of trials in which it ever fired | 0.00 | [0.00, 0.16] (Wilson over trials) | 20 |
-| ucb | EMPTY_POSITIVE_SET: mean rounds per trial | 0.00 | [0.00, 0.00] (bootstrap over trials) | 20 |
-| ucb | EMPTY_POSITIVE_SET: fraction of trials in which it ever fired | 0.00 | [0.00, 0.16] (Wilson over trials) | 20 |
-| ucb_positive | fraction of trials that never found an active | 0.00 | [0.00, 0.16] (Wilson over trials) | 20 |
-| ucb_positive | rounds before the first active, mean over trials that found one | 1.35 | [0.60, 2.25] (bootstrap over trials) | 20 |
-| ucb_positive | rounds before the first active, median over trials that found one | 1.00 | [0.00, 1.50] (bootstrap over trials) | 20 |
-| ucb_positive | NO_ACTIVE_YET: mean rounds per trial | 1.35 | [0.60, 2.25] (bootstrap over trials) | 20 |
-| ucb_positive | NO_ACTIVE_YET: fraction of trials in which it ever fired | 0.55 | [0.34, 0.74] (Wilson over trials) | 20 |
-| ucb_positive | ALL_ACTIVE: mean rounds per trial | 0.60 | [0.25, 1.05] (bootstrap over trials) | 20 |
-| ucb_positive | ALL_ACTIVE: fraction of trials in which it ever fired | 0.45 | [0.26, 0.66] (Wilson over trials) | 20 |
-| ucb_positive | EMPTY_POSITIVE_SET: mean rounds per trial | 1.50 | [0.70, 2.55] (bootstrap over trials) | 20 |
-| ucb_positive | EMPTY_POSITIVE_SET: fraction of trials in which it ever fired | 0.70 | [0.48, 0.85] (Wilson over trials) | 20 |
-| expected_ucb | fraction of trials that never found an active | 0.00 | [0.00, 0.16] (Wilson over trials) | 20 |
-| expected_ucb | rounds before the first active, mean over trials that found one | 1.35 | [0.60, 2.25] (bootstrap over trials) | 20 |
-| expected_ucb | rounds before the first active, median over trials that found one | 1.00 | [0.00, 1.50] (bootstrap over trials) | 20 |
-| expected_ucb | NO_ACTIVE_YET: mean rounds per trial | 1.35 | [0.60, 2.25] (bootstrap over trials) | 20 |
-| expected_ucb | NO_ACTIVE_YET: fraction of trials in which it ever fired | 0.55 | [0.34, 0.74] (Wilson over trials) | 20 |
-| expected_ucb | ALL_ACTIVE: mean rounds per trial | 0.60 | [0.25, 1.05] (bootstrap over trials) | 20 |
-| expected_ucb | ALL_ACTIVE: fraction of trials in which it ever fired | 0.45 | [0.26, 0.66] (Wilson over trials) | 20 |
-| expected_ucb | EMPTY_POSITIVE_SET: mean rounds per trial | 0.00 | [0.00, 0.00] (bootstrap over trials) | 20 |
-| expected_ucb | EMPTY_POSITIVE_SET: fraction of trials in which it ever fired | 0.00 | [0.00, 0.16] (Wilson over trials) | 20 |
+| random | fraction of trials that never found an active | 0.00 | [0.00, 0.00] (Wilson over trials) | 1000 |
+| random | rounds before the first active, mean over trials that found one | 1.72 | [1.59, 1.85] (bootstrap over trials) | 1000 |
+| random | rounds before the first active, median over trials that found one | 1.00 | [1.00, 1.00] (bootstrap over trials) | 1000 |
+| ucb | fraction of trials that never found an active | 0.00 | [0.00, 0.00] (Wilson over trials) | 1000 |
+| ucb | rounds before the first active, mean over trials that found one | 1.72 | [1.59, 1.85] (bootstrap over trials) | 1000 |
+| ucb | rounds before the first active, median over trials that found one | 1.00 | [1.00, 1.00] (bootstrap over trials) | 1000 |
+| ucb | NO_ACTIVE_YET: mean rounds per trial | 1.72 | [1.59, 1.85] (bootstrap over trials) | 1000 |
+| ucb | NO_ACTIVE_YET: fraction of trials in which it ever fired | 0.63 | [0.60, 0.66] (Wilson over trials) | 1000 |
+| ucb | ALL_ACTIVE: mean rounds per trial | 0.00 | [0.00, 0.00] (bootstrap over trials) | 1000 |
+| ucb | ALL_ACTIVE: fraction of trials in which it ever fired | 0.00 | [0.00, 0.00] (Wilson over trials) | 1000 |
+| ucb | EMPTY_POSITIVE_SET: mean rounds per trial | 0.00 | [0.00, 0.00] (bootstrap over trials) | 1000 |
+| ucb | EMPTY_POSITIVE_SET: fraction of trials in which it ever fired | 0.00 | [0.00, 0.00] (Wilson over trials) | 1000 |
+| ucb_positive | fraction of trials that never found an active | 0.00 | [0.00, 0.00] (Wilson over trials) | 1000 |
+| ucb_positive | rounds before the first active, mean over trials that found one | 1.72 | [1.59, 1.85] (bootstrap over trials) | 1000 |
+| ucb_positive | rounds before the first active, median over trials that found one | 1.00 | [1.00, 1.00] (bootstrap over trials) | 1000 |
+| ucb_positive | NO_ACTIVE_YET: mean rounds per trial | 1.72 | [1.59, 1.85] (bootstrap over trials) | 1000 |
+| ucb_positive | NO_ACTIVE_YET: fraction of trials in which it ever fired | 0.63 | [0.60, 0.66] (Wilson over trials) | 1000 |
+| ucb_positive | ALL_ACTIVE: mean rounds per trial | 0.49 | [0.45, 0.54] (bootstrap over trials) | 1000 |
+| ucb_positive | ALL_ACTIVE: fraction of trials in which it ever fired | 0.37 | [0.34, 0.40] (Wilson over trials) | 1000 |
+| ucb_positive | EMPTY_POSITIVE_SET: mean rounds per trial | 3.08 | [2.72, 3.45] (bootstrap over trials) | 1000 |
+| ucb_positive | EMPTY_POSITIVE_SET: fraction of trials in which it ever fired | 0.70 | [0.67, 0.72] (Wilson over trials) | 1000 |
+| expected_ucb | fraction of trials that never found an active | 0.00 | [0.00, 0.00] (Wilson over trials) | 1000 |
+| expected_ucb | rounds before the first active, mean over trials that found one | 1.72 | [1.59, 1.85] (bootstrap over trials) | 1000 |
+| expected_ucb | rounds before the first active, median over trials that found one | 1.00 | [1.00, 1.00] (bootstrap over trials) | 1000 |
+| expected_ucb | NO_ACTIVE_YET: mean rounds per trial | 1.72 | [1.59, 1.85] (bootstrap over trials) | 1000 |
+| expected_ucb | NO_ACTIVE_YET: fraction of trials in which it ever fired | 0.63 | [0.60, 0.66] (Wilson over trials) | 1000 |
+| expected_ucb | ALL_ACTIVE: mean rounds per trial | 0.49 | [0.45, 0.54] (bootstrap over trials) | 1000 |
+| expected_ucb | ALL_ACTIVE: fraction of trials in which it ever fired | 0.37 | [0.34, 0.40] (Wilson over trials) | 1000 |
+| expected_ucb | EMPTY_POSITIVE_SET: mean rounds per trial | 0.00 | [0.00, 0.00] (bootstrap over trials) | 1000 |
+| expected_ucb | EMPTY_POSITIVE_SET: fraction of trials in which it ever fired | 0.00 | [0.00, 0.00] (Wilson over trials) | 1000 |
 
-## GP noise term at its lower bound (20 trials per strategy)
+## GP noise term at its lower bound (1000 trials per strategy)
 
 Every fit in the loop is in `fits.csv`. The kernel, its bounds and the optimiser are
 unchanged, as in the reference. "At the bound" means within 1% of 1e-05.
 
 | Strategy | Quantity | Value | Interval | Fits or rounds | Warnings caught |
 |---|---|---|---|---|---|
-| ucb | fraction of regressor fits with noise_level at its lower bound | 0.1418 | [0.0981, 0.1893] (bootstrap over trials) | 1953 | 277 |
-| ucb | median predictive sigma over candidates (C) | 8.10 | [7.55, 8.67] (bootstrap over trials) | 1953 |  |
-| ucb_positive | fraction of classifier fits with noise_level at its lower bound | 0.0005 | [0.0000, 0.0016] (bootstrap over trials) | 1941 | 1 |
-| ucb_positive | fraction of regressor fits with noise_level at its lower bound | 0.0614 | [0.0435, 0.0809] (bootstrap over trials) | 1953 | 121 |
-| ucb_positive | median predictive sigma over candidates (C) | 4.15 | [3.73, 4.56] (bootstrap over trials) | 1953 |  |
-| expected_ucb | fraction of classifier fits with noise_level at its lower bound | 0.0000 | [0.0000, 0.0000] (bootstrap over trials) | 1941 | 0 |
-| expected_ucb | fraction of regressor fits with noise_level at its lower bound | 0.0722 | [0.0495, 0.0961] (bootstrap over trials) | 1953 | 141 |
-| expected_ucb | median predictive sigma over candidates (C) | 4.39 | [3.95, 4.61] (bootstrap over trials) | 1953 |  |
+| ucb | fraction of regressor fits with noise_level at its lower bound | 0.1838 | [0.1738, 0.1941] (bootstrap over trials) | 97282 | 17492 |
+| ucb | median predictive sigma over candidates (C) | 7.67 | [7.57, 7.76] (bootstrap over trials) | 97282 |  |
+| ucb_positive | fraction of classifier fits with noise_level at its lower bound | 0.0004 | [0.0002, 0.0005] (bootstrap over trials) | 96788 | 51 |
+| ucb_positive | fraction of regressor fits with noise_level at its lower bound | 0.0700 | [0.0670, 0.0731] (bootstrap over trials) | 97282 | 6735 |
+| ucb_positive | median predictive sigma over candidates (C) | 4.25 | [4.19, 4.30] (bootstrap over trials) | 97282 |  |
+| expected_ucb | fraction of classifier fits with noise_level at its lower bound | 0.0000 | [0.0000, 0.0001] (bootstrap over trials) | 96788 | 5 |
+| expected_ucb | fraction of regressor fits with noise_level at its lower bound | 0.0702 | [0.0669, 0.0736] (bootstrap over trials) | 97282 | 6734 |
+| expected_ucb | median predictive sigma over candidates (C) | 4.35 | [4.30, 4.41] (bootstrap over trials) | 97282 |  |
 
 By round (`noise_bound_by_round.csv`, `noise_lower_bound_by_round.png`), regressor fits:
 
 | Strategy | Peak fraction | Interval | At experiment | Last experiment with any |
 |---|---|---|---|---|
-| ucb | 0.35 | [0.15, 0.55] (bootstrap over trials) | 31 | 100 |
-| ucb_positive | 0.40 | [0.20, 0.60] (bootstrap over trials) | 14 | 35 |
-| expected_ucb | 0.45 | [0.25, 0.65] (bootstrap over trials) | 17 | 46 |
+| ucb | 0.28 | [0.26, 0.31] (bootstrap over trials) | 60 | 100 |
+| ucb_positive | 0.32 | [0.29, 0.35] (bootstrap over trials) | 14 | 56 |
+| expected_ucb | 0.36 | [0.33, 0.39] (bootstrap over trials) | 20 | 61 |
 
 Regressor fits by the number of actives they were fitted on, strategies pooled
 (descriptive counts of this run, no inference):
 
 | Actives | Fits | within 1% of the bound | below 1e-3 | median sigma_0 |
 |---|---|---|---|---|
-| 1-2 | 590 | 9% | 38% | 46.7 |
-| 3-5 | 747 | 27% | 95% | 45.5 |
-| 6-10 | 772 | 26% | 81% | 44.6 |
-| 11-25 | 1259 | 7% | 16% | 43.2 |
-| 26-100 | 2491 | 0% | 0% | 40.2 |
+| 1-2 | 26555 | 8% | 41% | 45.9 |
+| 3-5 | 36931 | 28% | 93% | 45.4 |
+| 6-10 | 41426 | 33% | 84% | 44.5 |
+| 11-25 | 64867 | 9% | 19% | 42.9 |
+| 26-100 | 122067 | 0% | 0% | 40.1 |
 
 The 1% flag undercounts the collapse: fits on few actives mostly have a noise_level
 far below 1e-3 without being within 1% of 1e-05.
@@ -284,20 +295,37 @@ Median predictive sigma over candidates:
 
 | Strategy | Experiment | Median sigma (C) | Interval |
 |---|---|---|---|
-| ucb | 10 | 10.8 | [10.2, 12.7] (bootstrap over trials) |
-| ucb | 30 | 9.2 | [8.5, 9.8] (bootstrap over trials) |
-| ucb | 100 | 4.3 | [4.1, 4.4] (bootstrap over trials) |
-| ucb_positive | 10 | 11.2 | [10.2, 11.7] (bootstrap over trials) |
-| ucb_positive | 30 | 4.8 | [4.2, 5.5] (bootstrap over trials) |
-| ucb_positive | 100 | 2.9 | [2.7, 3.3] (bootstrap over trials) |
-| expected_ucb | 10 | 11.2 | [10.5, 11.6] (bootstrap over trials) |
-| expected_ucb | 30 | 6.3 | [5.7, 7.3] (bootstrap over trials) |
-| expected_ucb | 100 | 3.2 | [2.8, 3.5] (bootstrap over trials) |
+| ucb | 10 | 10.7 | [10.6, 11.0] (bootstrap over trials) |
+| ucb | 30 | 9.0 | [8.9, 9.2] (bootstrap over trials) |
+| ucb | 100 | 4.4 | [4.4, 4.5] (bootstrap over trials) |
+| ucb_positive | 10 | 10.8 | [10.7, 10.9] (bootstrap over trials) |
+| ucb_positive | 30 | 5.6 | [5.5, 5.7] (bootstrap over trials) |
+| ucb_positive | 100 | 3.1 | [3.1, 3.2] (bootstrap over trials) |
+| expected_ucb | 10 | 10.7 | [10.6, 10.8] (bootstrap over trials) |
+| expected_ucb | 30 | 6.0 | [5.9, 6.1] (bootstrap over trials) |
+| expected_ucb | 100 | 3.1 | [3.0, 3.1] (bootstrap over trials) |
 
 A collapsed noise term does not make sigma zero here. Most candidates lie in
 directions the few training rows do not span, and there the prior variance, driven
 by sigma_0, dominates. So UCB is not close to greedy on this measure. This is the
 median over candidates; sigma at the chosen candidate is not recorded.
+
+## Hypothesis rejected: the noise collapse is confined to early rounds
+
+Hypothesis, formed after seeing the overall at-bound fractions (so it is post hoc):
+the collapse of the regressor's noise term is confined to the early rounds. Test:
+the at-bound fraction of regressor fits in experiments 1-10 against 11-100
+(fits.csv round_number 0-9 against 10-99; no GP is fitted at experiment 1, the
+initial draw). Fits at the bound / fits, all trials pooled; interval resamples
+whole trials.
+
+| Strategy | Experiments 1-10 | Fits | Experiments 11-100 | Fits | Change |
+|---|---|---|---|---|---|
+| ucb | 0.0864 [0.0741, 0.0992] (bootstrap over trials) | 631/7301 | 0.1917 [0.1811, 0.2027] (bootstrap over trials) | 17253/89981 | rises |
+| ucb_positive | 0.1387 [0.1260, 0.1519] (bootstrap over trials) | 1013/7301 | 0.0645 [0.0615, 0.0675] (bootstrap over trials) | 5801/89981 | falls |
+| expected_ucb | 0.1196 [0.1066, 0.1327] (bootstrap over trials) | 873/7301 | 0.0662 [0.0630, 0.0694] (bootstrap over trials) | 5953/89981 | falls |
+
+"rises" and "falls" mean the two intervals do not overlap. **Rejected**: for ucb the fraction rises after experiment 10. The direction differs between strategies: ucb rises; ucb_positive falls; expected_ucb falls. The reversal between strategies is the finding, not the level.
 
 ## Sensitivity runs
 
@@ -323,108 +351,35 @@ confirm the argument and are not its basis. No other setting was searched, and t
 collapsed version is not run. Under normalize_y the recorded noise_level is in
 normalised-T50 units, not C^2.
 
-The table below is **SMOKE RUN of a sensitivity check (20 trials), not a result**. It checks the code path, so whether a ranking
-moved here says nothing yet. Ranking of the main smoke run on the same seeds:
-ucb_positive > expected_ucb > random > ucb.
+Completed runs, labelled **REDUCED-TRIAL RUN: 200 trials (seeds 0-199), not the 1,000-trial main study**. Ranking of the main study on all its seeds: ucb_positive > expected_ucb > random > ucb.
 
 | Run | Ranking by mean AUC | Moved | Pairs that changed sign | Significance changed (flag only) |
 |---|---|---|---|---|
-| matern | ucb_positive > expected_ucb > ucb > random | yes | random - ucb | random - ucb; ucb - ucb_positive; ucb - expected_ucb |
-| compact24 | expected_ucb > ucb_positive > ucb > random | yes | random - ucb; ucb_positive - expected_ucb | random - ucb; ucb_positive - expected_ucb |
-| n_init_1 | ucb_positive > expected_ucb > random > ucb | no | none | none |
-| n_init_3 | ucb_positive > expected_ucb > random > ucb | no | none | none |
-| n_init_5 | expected_ucb > ucb_positive > random > ucb | yes | ucb_positive - expected_ucb | random - ucb |
-| n_init_10 | expected_ucb > ucb_positive > random > ucb | yes | ucb_positive - expected_ucb | random - ucb |
-| n_init_15 | expected_ucb > ucb_positive > ucb > random | yes | random - ucb; ucb_positive - expected_ucb | random - ucb |
+| matern | expected_ucb > ucb_positive > ucb > random | yes | random - ucb | ucb_positive - expected_ucb |
 
 | Run | Strategy | Main rank | Main mean AUC (C) | Run rank | Run mean AUC (C) |
 |---|---|---|---|---|---|
-| matern | random | 3 | 59.09 [57.96, 60.16] (bootstrap over trials) | 4 | 59.09 [57.96, 60.16] (bootstrap over trials) |
-| matern | ucb | 4 | 55.98 [54.74, 57.31] (bootstrap over trials) | 3 | 61.19 [60.28, 62.03] (bootstrap over trials) |
-| matern | ucb_positive | 1 | 62.01 [61.58, 62.44] (bootstrap over trials) | 1 | 61.81 [61.19, 62.39] (bootstrap over trials) |
-| matern | expected_ucb | 2 | 61.39 [60.83, 61.94] (bootstrap over trials) | 2 | 61.63 [61.04, 62.25] (bootstrap over trials) |
-| compact24 | random | 3 | 59.09 [57.96, 60.16] (bootstrap over trials) | 4 | 59.09 [57.96, 60.16] (bootstrap over trials) |
-| compact24 | ucb | 4 | 55.98 [54.74, 57.31] (bootstrap over trials) | 3 | 59.48 [58.19, 60.76] (bootstrap over trials) |
-| compact24 | ucb_positive | 1 | 62.01 [61.58, 62.44] (bootstrap over trials) | 2 | 61.55 [60.98, 62.13] (bootstrap over trials) |
-| compact24 | expected_ucb | 2 | 61.39 [60.83, 61.94] (bootstrap over trials) | 1 | 62.66 [62.26, 63.06] (bootstrap over trials) |
-| n_init_1 | random | 3 | 59.09 [57.96, 60.16] (bootstrap over trials) | 3 | 59.09 [57.96, 60.16] (bootstrap over trials) |
-| n_init_1 | ucb | 4 | 55.98 [54.74, 57.31] (bootstrap over trials) | 4 | 55.98 [54.74, 57.31] (bootstrap over trials) |
-| n_init_1 | ucb_positive | 1 | 62.01 [61.58, 62.44] (bootstrap over trials) | 1 | 62.01 [61.58, 62.44] (bootstrap over trials) |
-| n_init_1 | expected_ucb | 2 | 61.39 [60.83, 61.94] (bootstrap over trials) | 2 | 61.39 [60.83, 61.94] (bootstrap over trials) |
-| n_init_3 | random | 3 | 59.09 [57.96, 60.16] (bootstrap over trials) | 3 | 59.28 [58.20, 60.35] (bootstrap over trials) |
-| n_init_3 | ucb | 4 | 55.98 [54.74, 57.31] (bootstrap over trials) | 4 | 57.07 [55.99, 58.26] (bootstrap over trials) |
-| n_init_3 | ucb_positive | 1 | 62.01 [61.58, 62.44] (bootstrap over trials) | 1 | 61.85 [61.07, 62.51] (bootstrap over trials) |
-| n_init_3 | expected_ucb | 2 | 61.39 [60.83, 61.94] (bootstrap over trials) | 2 | 61.78 [61.19, 62.35] (bootstrap over trials) |
-| n_init_5 | random | 3 | 59.09 [57.96, 60.16] (bootstrap over trials) | 3 | 59.41 [58.40, 60.40] (bootstrap over trials) |
-| n_init_5 | ucb | 4 | 55.98 [54.74, 57.31] (bootstrap over trials) | 4 | 58.72 [57.32, 60.00] (bootstrap over trials) |
-| n_init_5 | ucb_positive | 1 | 62.01 [61.58, 62.44] (bootstrap over trials) | 2 | 61.99 [61.64, 62.33] (bootstrap over trials) |
-| n_init_5 | expected_ucb | 2 | 61.39 [60.83, 61.94] (bootstrap over trials) | 1 | 62.11 [61.60, 62.60] (bootstrap over trials) |
-| n_init_10 | random | 3 | 59.09 [57.96, 60.16] (bootstrap over trials) | 3 | 58.53 [57.31, 59.69] (bootstrap over trials) |
-| n_init_10 | ucb | 4 | 55.98 [54.74, 57.31] (bootstrap over trials) | 4 | 56.94 [55.13, 58.73] (bootstrap over trials) |
-| n_init_10 | ucb_positive | 1 | 62.01 [61.58, 62.44] (bootstrap over trials) | 2 | 61.08 [60.33, 61.73] (bootstrap over trials) |
-| n_init_10 | expected_ucb | 2 | 61.39 [60.83, 61.94] (bootstrap over trials) | 1 | 61.41 [60.82, 61.95] (bootstrap over trials) |
-| n_init_15 | random | 3 | 59.09 [57.96, 60.16] (bootstrap over trials) | 4 | 58.63 [57.82, 59.47] (bootstrap over trials) |
-| n_init_15 | ucb | 4 | 55.98 [54.74, 57.31] (bootstrap over trials) | 3 | 59.75 [58.69, 60.76] (bootstrap over trials) |
-| n_init_15 | ucb_positive | 1 | 62.01 [61.58, 62.44] (bootstrap over trials) | 2 | 61.67 [61.28, 62.06] (bootstrap over trials) |
-| n_init_15 | expected_ucb | 2 | 61.39 [60.83, 61.94] (bootstrap over trials) | 1 | 61.88 [61.45, 62.28] (bootstrap over trials) |
+| matern | random | 3 | 58.71 [58.37, 59.05] (bootstrap over trials) | 4 | 58.71 [58.37, 59.05] (bootstrap over trials) |
+| matern | ucb | 4 | 56.17 [55.74, 56.61] (bootstrap over trials) | 3 | 61.43 [61.17, 61.68] (bootstrap over trials) |
+| matern | ucb_positive | 1 | 61.70 [61.53, 61.86] (bootstrap over trials) | 2 | 61.89 [61.70, 62.08] (bootstrap over trials) |
+| matern | expected_ucb | 2 | 61.45 [61.30, 61.60] (bootstrap over trials) | 1 | 61.91 [61.72, 62.10] (bootstrap over trials) |
 
-All six pairs, both studies, median paired AUC difference (C) and Holm-adjusted p.
-"SIGN CHANGED" is the criterion; "significance" is a flag only.
+All six pairs, both studies, median paired AUC difference (C) and Holm-adjusted p. "SIGN CHANGED" is the criterion; "significance" is a flag only.
 
 | Run | Pair | Main | Main p Holm | This run | Run p Holm | Flags |
 |---|---|---|---|---|---|---|
-| matern | random - ucb | +3.75 [2.36, 6.24] (bootstrap over trials) | 0.0029 | -2.60 [-4.67, -0.07] (bootstrap over trials) | 0.13 | SIGN CHANGED; significance |
-| matern | random - ucb_positive | -2.63 [-4.34, -1.38] (bootstrap over trials) | 0.00029 | -2.54 [-3.65, -1.16] (bootstrap over trials) | 0.0013 |  |
-| matern | random - expected_ucb | -1.88 [-2.64, -1.08] (bootstrap over trials) | 0.00063 | -2.22 [-5.34, -0.55] (bootstrap over trials) | 0.021 |  |
-| matern | ucb - ucb_positive | -6.07 [-7.74, -4.44] (bootstrap over trials) | 0.00044 | -0.10 [-1.52, 0.07] (bootstrap over trials) | 0.67 | significance |
-| matern | ucb - expected_ucb | -5.28 [-7.24, -3.81] (bootstrap over trials) | 0.00044 | -0.21 [-1.19, 0.45] (bootstrap over trials) | 0.76 | significance |
-| matern | ucb_positive - expected_ucb | +0.19 [-0.37, 1.35] (bootstrap over trials) | 0.17 | +0.13 [-0.34, 0.75] (bootstrap over trials) | 0.76 |  |
-| compact24 | random - ucb | +3.75 [2.36, 6.24] (bootstrap over trials) | 0.0029 | -0.81 [-2.21, 1.12] (bootstrap over trials) | 0.45 | SIGN CHANGED; significance |
-| compact24 | random - ucb_positive | -2.63 [-4.34, -1.38] (bootstrap over trials) | 0.00029 | -2.55 [-4.12, -0.48] (bootstrap over trials) | 0.0036 |  |
-| compact24 | random - expected_ucb | -1.88 [-2.64, -1.08] (bootstrap over trials) | 0.00063 | -3.19 [-4.91, -2.08] (bootstrap over trials) | 1.1e-05 |  |
-| compact24 | ucb - ucb_positive | -6.07 [-7.74, -4.44] (bootstrap over trials) | 0.00044 | -1.29 [-3.55, -0.15] (bootstrap over trials) | 0.0073 |  |
-| compact24 | ucb - expected_ucb | -5.28 [-7.24, -3.81] (bootstrap over trials) | 0.00044 | -2.48 [-5.74, -1.15] (bootstrap over trials) | 0.00031 |  |
-| compact24 | ucb_positive - expected_ucb | +0.19 [-0.37, 1.35] (bootstrap over trials) | 0.17 | -0.97 [-1.32, -0.50] (bootstrap over trials) | 0.00067 | SIGN CHANGED; significance |
-| n_init_1 | random - ucb | +3.75 [2.36, 6.24] (bootstrap over trials) | 0.0029 | +3.75 [2.36, 6.24] (bootstrap over trials) | 0.0029 |  |
-| n_init_1 | random - ucb_positive | -2.63 [-4.34, -1.38] (bootstrap over trials) | 0.00029 | -2.63 [-4.34, -1.38] (bootstrap over trials) | 0.00029 |  |
-| n_init_1 | random - expected_ucb | -1.88 [-2.64, -1.08] (bootstrap over trials) | 0.00063 | -1.88 [-2.64, -1.08] (bootstrap over trials) | 0.00063 |  |
-| n_init_1 | ucb - ucb_positive | -6.07 [-7.74, -4.44] (bootstrap over trials) | 0.00044 | -6.07 [-7.74, -4.44] (bootstrap over trials) | 0.00044 |  |
-| n_init_1 | ucb - expected_ucb | -5.28 [-7.24, -3.81] (bootstrap over trials) | 0.00044 | -5.28 [-7.24, -3.81] (bootstrap over trials) | 0.00044 |  |
-| n_init_1 | ucb_positive - expected_ucb | +0.19 [-0.37, 1.35] (bootstrap over trials) | 0.17 | +0.19 [-0.37, 1.35] (bootstrap over trials) | 0.17 |  |
-| n_init_3 | random - ucb | +3.75 [2.36, 6.24] (bootstrap over trials) | 0.0029 | +2.26 [0.40, 4.12] (bootstrap over trials) | 0.0024 |  |
-| n_init_3 | random - ucb_positive | -2.63 [-4.34, -1.38] (bootstrap over trials) | 0.00029 | -2.27 [-4.14, -1.38] (bootstrap over trials) | 0.00019 |  |
-| n_init_3 | random - expected_ucb | -1.88 [-2.64, -1.08] (bootstrap over trials) | 0.00063 | -2.40 [-3.25, -1.39] (bootstrap over trials) | 0.00019 |  |
-| n_init_3 | ucb - ucb_positive | -6.07 [-7.74, -4.44] (bootstrap over trials) | 0.00044 | -5.25 [-6.11, -4.00] (bootstrap over trials) | 1.9e-05 |  |
-| n_init_3 | ucb - expected_ucb | -5.28 [-7.24, -3.81] (bootstrap over trials) | 0.00044 | -4.57 [-6.24, -3.33] (bootstrap over trials) | 1.1e-05 |  |
-| n_init_3 | ucb_positive - expected_ucb | +0.19 [-0.37, 1.35] (bootstrap over trials) | 0.17 | +0.10 [-0.71, 0.60] (bootstrap over trials) | 0.90 |  |
-| n_init_5 | random - ucb | +3.75 [2.36, 6.24] (bootstrap over trials) | 0.0029 | +1.10 [-1.64, 2.30] (bootstrap over trials) | 0.82 | significance |
-| n_init_5 | random - ucb_positive | -2.63 [-4.34, -1.38] (bootstrap over trials) | 0.00029 | -2.40 [-3.49, -1.47] (bootstrap over trials) | 6.7e-05 |  |
-| n_init_5 | random - expected_ucb | -1.88 [-2.64, -1.08] (bootstrap over trials) | 0.00063 | -2.25 [-4.24, -1.08] (bootstrap over trials) | 8e-05 |  |
-| n_init_5 | ucb - ucb_positive | -6.07 [-7.74, -4.44] (bootstrap over trials) | 0.00044 | -2.55 [-4.12, -1.23] (bootstrap over trials) | 3.4e-05 |  |
-| n_init_5 | ucb - expected_ucb | -5.28 [-7.24, -3.81] (bootstrap over trials) | 0.00044 | -2.40 [-4.27, -2.09] (bootstrap over trials) | 6.7e-05 |  |
-| n_init_5 | ucb_positive - expected_ucb | +0.19 [-0.37, 1.35] (bootstrap over trials) | 0.17 | -0.12 [-0.71, 0.32] (bootstrap over trials) | 0.82 | SIGN CHANGED |
-| n_init_10 | random - ucb | +3.75 [2.36, 6.24] (bootstrap over trials) | 0.0029 | +0.95 [-1.21, 4.98] (bootstrap over trials) | 0.18 | significance |
-| n_init_10 | random - ucb_positive | -2.63 [-4.34, -1.38] (bootstrap over trials) | 0.00029 | -2.12 [-3.50, -0.82] (bootstrap over trials) | 0.00011 |  |
-| n_init_10 | random - expected_ucb | -1.88 [-2.64, -1.08] (bootstrap over trials) | 0.00063 | -2.39 [-3.34, -1.61] (bootstrap over trials) | 3.8e-05 |  |
-| n_init_10 | ucb - ucb_positive | -6.07 [-7.74, -4.44] (bootstrap over trials) | 0.00044 | -3.29 [-6.61, -1.89] (bootstrap over trials) | 1.9e-05 |  |
-| n_init_10 | ucb - expected_ucb | -5.28 [-7.24, -3.81] (bootstrap over trials) | 0.00044 | -3.99 [-7.23, -1.92] (bootstrap over trials) | 1.1e-05 |  |
-| n_init_10 | ucb_positive - expected_ucb | +0.19 [-0.37, 1.35] (bootstrap over trials) | 0.17 | -0.35 [-0.81, -0.02] (bootstrap over trials) | 0.18 | SIGN CHANGED |
-| n_init_15 | random - ucb | +3.75 [2.36, 6.24] (bootstrap over trials) | 0.0029 | -1.32 [-2.08, 0.04] (bootstrap over trials) | 0.053 | SIGN CHANGED; significance |
-| n_init_15 | random - ucb_positive | -2.63 [-4.34, -1.38] (bootstrap over trials) | 0.00029 | -2.92 [-3.88, -2.33] (bootstrap over trials) | 0.00057 |  |
-| n_init_15 | random - expected_ucb | -1.88 [-2.64, -1.08] (bootstrap over trials) | 0.00063 | -3.53 [-4.20, -2.36] (bootstrap over trials) | 0.00057 |  |
-| n_init_15 | ucb - ucb_positive | -6.07 [-7.74, -4.44] (bootstrap over trials) | 0.00044 | -1.35 [-2.42, -0.68] (bootstrap over trials) | 0.00057 |  |
-| n_init_15 | ucb - expected_ucb | -5.28 [-7.24, -3.81] (bootstrap over trials) | 0.00044 | -1.65 [-2.76, -1.00] (bootstrap over trials) | 0.00057 |  |
-| n_init_15 | ucb_positive - expected_ucb | +0.19 [-0.37, 1.35] (bootstrap over trials) | 0.17 | -0.24 [-0.46, -0.01] (bootstrap over trials) | 0.053 | SIGN CHANGED |
+| matern | random - ucb | +2.36 [1.71, 3.02] (bootstrap over trials) | 2.9e-17 | -2.80 [-3.15, -2.40] (bootstrap over trials) | 9.6e-22 | SIGN CHANGED |
+| matern | random - ucb_positive | -2.95 [-3.37, -2.47] (bootstrap over trials) | 3e-28 | -3.32 [-3.77, -2.76] (bootstrap over trials) | 3.4e-27 |  |
+| matern | random - expected_ucb | -2.87 [-3.20, -2.36] (bootstrap over trials) | 2.2e-26 | -3.26 [-3.81, -2.81] (bootstrap over trials) | 3.4e-27 |  |
+| matern | ucb - ucb_positive | -5.92 [-6.45, -4.99] (bootstrap over trials) | 1.2e-33 | -0.10 [-0.39, 0.00] (bootstrap over trials) | 0.00075 |  |
+| matern | ucb - expected_ucb | -5.45 [-6.14, -4.83] (bootstrap over trials) | 1.5e-33 | -0.20 [-0.40, -0.04] (bootstrap over trials) | 0.00075 |  |
+| matern | ucb_positive - expected_ucb | +0.20 [0.03, 0.40] (bootstrap over trials) | 0.0033 | +0.00 [-0.11, 0.10] (bootstrap over trials) | 0.89 | zero in one study; significance |
 
-The N_init = 1 run reproduces the main run bit for bit, as it must.
+**Reading the criterion.** 0 of the 1 sign changes are in a pair whose main-study interval already contains zero (none). A near-tie can change sign by chance, so read each sign change beside its two intervals.
 
-**Reading the criterion.** 4 of the 7 sign changes above are in a pair whose main-study
-interval already contains zero (ucb_positive - expected_ucb). A near-tie can change sign by
-chance, so each sign change should be read beside its two intervals, which
-`pair_changes.csv` and `comparison.txt` print.
+In the Matern run, 9% of 58,401 regressor fits have noise_level at its lower bound and 0% have the length scale at its upper bound (descriptive counts, no inference).
 
-In the Matern smoke run, 9% of 5,859 regressor fits have
-noise_level at its lower bound and 0% have the length scale at its upper bound.
+Not completed when this report was built: compact24, n_init_1, n_init_3, n_init_5, n_init_10, n_init_15.
 
 ## Runtime
 
@@ -441,19 +396,16 @@ per strategy on an idle machine:
 The shortfall from 6x is per-trial slowdown as workers are added. It is consistent
 with contention for shared cache and memory bandwidth, which was not measured directly.
 
-Simulation wall times of this run at n_jobs=6: main 106 s for 20 trials per strategy
-(idle machine); matern 142 s, compact24 59 s, n_init_1 88 s, n_init_3 96 s, n_init_5 87 s, n_init_10 85 s, n_init_15 87 s. Scaled
-linearly, the seven sensitivity runs at 200 trials take about 107 minutes and the main
-study about 88 minutes, plus the model-quality study (about 6 minutes) and the
-statistics. The earlier timing above predicts 69 minutes for the main study, so this run
-was slower per trial; expect 70 to 90 minutes.
+Recorded wall times (from settings.json; "not recorded" for runs that predate recording):
+
+| Run | n_jobs | Wall seconds |
+|---|---|---|
+| main study | 6 | not recorded |
+| sensitivity matern | not recorded | not recorded |
 
 ## Reproducing
 
     python -m src.main --out results --n-jobs 6
     python -m src.main --sensitivity all --main-results results --out results --n-jobs 6
 
-A run with any other size is labelled a smoke run. The 20-trial trajectories match the
-earlier 20-trial run exactly in every choice, activity, T50 and fallback. The recorded
-median sigma differs by at most 9e-07 C, consistent with the earlier
-run predating the one-thread BLAS pin; the cause was not isolated further.
+A run with any other size is labelled a smoke run.
