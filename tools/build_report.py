@@ -1,15 +1,33 @@
-"""Build docs/REPORT.md from a results folder: every number in it is read from a CSV, none typed by hand."""
+"""Build docs/REPORT.md from a results folder: every number in it is read from a CSV, none typed by hand.
+
+    python tools/build_report.py . .                                    results/ -> docs/REPORT.md
+    python tools/build_report.py . smoke20 out.md                       results/smoke20 -> out.md
+    python tools/build_report.py . . --compare-with results_untraceable adds the reproducibility check
+
+--compare-with names an earlier run of the same commands. Every file both runs
+wrote is compared byte for byte, and a CSV that differs is compared value by value.
+"""
+import argparse
+import filecmp
 import json
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-ROOT = Path(sys.argv[1])
-RES = ROOT / "results" / sys.argv[2] if sys.argv[2] != "." else ROOT / "results"
-OUT = Path(sys.argv[3]) if len(sys.argv) > 3 else ROOT / "docs" / "REPORT.md"
+parser = argparse.ArgumentParser(description="Fill docs/REPORT.md from the result CSVs (spec 6).")
+parser.add_argument("root", type=Path, help="the repository")
+parser.add_argument("results", help='a folder under results/, or "." for results/ itself')
+parser.add_argument("out", type=Path, nargs="?", default=None, help="default: docs/REPORT.md")
+parser.add_argument("--compare-with", type=Path, default=None,
+                    help="an earlier results folder of the same commands; adds the reproducibility check")
+ARGS = parser.parse_args()
+ROOT = ARGS.root
+RES = ROOT / "results" / ARGS.results if ARGS.results != "." else ROOT / "results"
+OUT = ARGS.out if ARGS.out is not None else ROOT / "docs" / "REPORT.md"
 SENSITIVITY_ORDER = ["matern", "compact24", "n_init_1", "n_init_3", "n_init_5", "n_init_10", "n_init_15"]
 sys.path.insert(0, str(ROOT))
 from src.intervals import bootstrap_ratio_band  # noqa: E402
@@ -241,6 +259,107 @@ wall_rows = [[name, s.get("n_jobs", "not recorded"),
              for name, s in [("main study", settings), *(("sensitivity " + k, v) for k, v in sens_settings.items())]]
 quality_note = read("model_quality_buffered_grouped_cv")["note"].iloc[0]
 
+
+# --- reproducibility: the same commands run again, compared file by file ---
+RECORDED_ONLY_NOW = {"provenance", "traceable", "allow_dirty", "status", "started_at", "finished_at", "wall_seconds"}
+
+
+def files_under(folder: Path) -> dict[str, Path]:
+    return {path.relative_to(folder).as_posix(): path for path in sorted(folder.rglob("*")) if path.is_file()}
+
+
+def shown(folder: Path) -> str:
+    folder = folder.resolve()
+    return folder.relative_to(ROOT.resolve()).as_posix() if folder.is_relative_to(ROOT.resolve()) else str(folder)
+
+
+def column_differences(name: str, new_path: Path, old_path: Path) -> list[list[str]]:
+    """Which columns of one CSV differ, in how many cells, and by how much. Values are parsed exactly by float()."""
+    new, old = (pd.read_csv(path, dtype=str, keep_default_na=False) for path in (new_path, old_path))
+    if list(new.columns) != list(old.columns) or len(new) != len(old):
+        return [[name, "(shape)", f"{len(new)} rows x {len(new.columns)} columns now, "
+                                  f"{len(old)} x {len(old.columns)} before", "", ""]]
+    rows = []
+    for column in new.columns:
+        a, b = new[column].to_numpy(), old[column].to_numpy()
+        differ = a != b
+        if not differ.any():
+            continue
+        cells = f"{int(differ.sum())} of {len(a)}"
+        try:
+            x = np.array([float(v) for v in a[differ]])
+            y = np.array([float(v) for v in b[differ]])
+        except ValueError:
+            rows.append([name, column, cells, "not numeric", ""])
+            continue
+        gap, scale = np.abs(x - y), np.maximum(np.abs(x), np.abs(y))
+        relative = np.divide(gap, scale, out=np.zeros_like(gap), where=scale > 0)
+        rows.append([name, column, cells, f"{np.max(gap):.2g}", f"{np.max(relative):.2g}"])
+    return rows or [[name, "(text)", "bytes differ, every value equal", "", ""]]
+
+
+def settings_differences(name: str, new_path: Path, old_path: Path) -> list[list[str]]:
+    new, old = (json.loads(path.read_text(encoding="utf-8")) for path in (new_path, old_path))
+    return [[name, key, json.dumps(new.get(key, "absent")), json.dumps(old.get(key, "absent"))]
+            for key in sorted((set(new) | set(old)) - RECORDED_ONLY_NOW)
+            if new.get(key, "absent") != old.get(key, "absent")]
+
+
+def only_in(these: dict, others: dict) -> str:
+    """Paths in one run only; a folder the other run lacks entirely is named once."""
+    names, folders = [], {}
+    for path in sorted(set(these) - set(others)):
+        top = path.split("/")[0]
+        if "/" in path and not any(other.startswith(top + "/") for other in others):
+            folders[top] = folders.get(top, 0) + 1
+        else:
+            names.append(path)
+    return ", ".join(names + [f"{top}/ ({n} files)" for top, n in folders.items()]) or "none"
+
+
+def run_row(which: str, folder: Path) -> list[str]:
+    s = json.loads((folder / "settings.json").read_text(encoding="utf-8"))
+    record = s.get("provenance") or {}
+    written = max(path.stat().st_mtime for path in folder.glob("*.csv"))
+    return [which, s.get("started_at", "not recorded"), record.get("commit", "not recorded"), code_state(s),
+            datetime.fromtimestamp(written).isoformat(timespec="seconds"), f"`{shown(folder)}`"]
+
+
+def reproducibility(new_folder: Path, old_folder: Path) -> str:
+    new, old = files_under(new_folder), files_under(old_folder)
+    both = [path for path in new if path in old and Path(path).name != "settings.json"]
+    differing = [path for path in both if not filecmp.cmp(new[path], old[path], shallow=False)]
+    detail = []
+    for path in differing:
+        detail += (column_differences(path, new[path], old[path]) if path.endswith(".csv")
+                   else [[path, "(bytes)", "not a table", "", ""]])
+    settings_rows = [row for path in new if Path(path).name == "settings.json" and path in old
+                     for row in settings_differences(path, new[path], old[path])]
+    verdict = (f"Bit-for-bit: **yes**. All {len(both)} files that both runs wrote are identical byte for byte."
+               if not differing else
+               f"Bit-for-bit: **no**. {len(differing)} of {len(both)} files that both runs wrote differ.")
+    now = json.loads((new_folder / "settings.json").read_text(encoding="utf-8"))
+    commit = (now.get("provenance") or {}).get("commit", "not recorded")
+    body = [f"The same commands were run again with the same seeds ({now['trials']} trials per strategy from seed "
+            f"{now['seed']} in `{shown(new_folder)}`; each sensitivity run with the trials and seeds its own "
+            f"settings.json records) at commit {commit}, and compared with the earlier run kept in `{shown(old_folder)}`.",
+            table(["Run", "Started", "Commit", "Code state", "CSVs last written", "Folder"],
+                  [run_row("earlier", old_folder), run_row("this", new_folder)]),
+            "Every file both runs wrote, CSVs, figures and text, is compared byte for byte. A CSV that "
+            "differs is then compared value by value, each cell parsed exactly by Python's float().", verdict]
+    if differing:
+        body.append(table(["File", "Column", "Cells that differ", "Largest absolute difference",
+                           "Largest relative difference"], detail))
+    body.append("settings.json, apart from the provenance and timing that only a run with provenance recording "
+                f"writes ({', '.join(sorted(RECORDED_ONLY_NOW))}): "
+                + ("no difference." if not settings_rows else "\n\n" + table(["File", "Key", "This run", "Earlier"],
+                                                                           settings_rows)))
+    body.append(f"Only in this run: {only_in(new, old)}.\n\nOnly in the earlier folder: {only_in(old, new)}.")
+    return "## Reproducibility check\n\n" + "\n\n".join(body) + "\n\n"
+
+
+reproducibility_body = reproducibility(RES, ARGS.compare_with) if ARGS.compare_with is not None else ""
+
 text = f"""# Report
 
 {"**WARNING: UNTRACEABLE RESULTS.** " + ", ".join(untraceable) + " cannot be traced to a commit; see Traceability below." if untraceable else ""}
@@ -260,7 +379,7 @@ data/ or pyproject.toml differed from it. Runs refuse to start otherwise, unless
 
 {table(["Result", "Traceable", "Code state", "Commit", "--allow-dirty"], trace_rows)}
 
-## How to read the intervals
+{reproducibility_body}## How to read the intervals
 
 Every interval states its method and its unit, in the tables and in every CSV
 (spec 2.3). The label is part of the interval object in `src/intervals.py`, so
@@ -458,6 +577,7 @@ Recorded wall times (from settings.json; "not recorded" for runs that predate re
 
     python -m src.main --out results --n-jobs 6
     python -m src.main --sensitivity all --main-results results --out results --n-jobs 6
+    python tools/build_report.py . . --compare-with results_untraceable
 
 A run with any other size is labelled a smoke run.
 """

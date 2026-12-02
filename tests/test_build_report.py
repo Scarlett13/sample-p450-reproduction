@@ -187,3 +187,84 @@ def test_wall_times_come_from_settings_and_missing_ones_say_so(root: Path) -> No
                      r"model_quality [0-9.e-]+, total [0-9.e-]+ \|", build(root))
     edit_settings(main_settings, wall_seconds=None)
     assert "| main study | 1 | not recorded |" in build(root)
+
+
+# --- the reproducibility check: the same command run twice, compared file by file ---
+
+SETTINGS_RECORDED_ONLY_NOW = ("provenance", "traceable", "allow_dirty", "status", "started_at", "finished_at",
+                              "wall_seconds")
+
+
+def earlier_copy(root: Path) -> Path:
+    """A second copy of the run, standing in for the earlier run of the same command."""
+    earlier = root / "results_untraceable"
+    shutil.copytree(root / "results" / RUN, earlier)
+    return earlier
+
+
+def compared_files(folder: Path) -> int:
+    return sum(1 for path in folder.rglob("*") if path.is_file() and path.name != "settings.json")
+
+
+def test_there_is_no_reproducibility_section_without_an_earlier_run(root: Path) -> None:
+    assert "## Reproducibility check" not in build(root)
+
+
+def test_an_identical_rerun_is_reported_as_bit_for_bit(root: Path) -> None:
+    earlier = earlier_copy(root)
+    text = build(root, "--compare-with", str(earlier))
+    n = compared_files(earlier)
+    assert n > 30, "CSVs, figures and the comparison text of both runs"
+    assert f"Bit-for-bit: **yes**. All {n} files that both runs wrote are identical byte for byte." in text
+    assert "settings.json, apart from the provenance and timing" in text and "no difference" in text
+
+
+def test_a_changed_value_is_named_with_its_file_column_and_size(root: Path) -> None:
+    earlier = earlier_copy(root)
+    path = earlier / "strategy_means.csv"
+    frame = pd.read_csv(path, dtype=str, keep_default_na=False)
+    frame.loc[0, "mean"] = repr(float(frame.loc[0, "mean"]) + 2.5e-13)
+    frame.to_csv(path, index=False)
+    text = build(root, "--compare-with", str(earlier))
+    assert f"Bit-for-bit: **no**. 1 of {compared_files(earlier)} files that both runs wrote differ." in text
+    assert re.search(r"\| strategy_means\.csv \| mean \| 1 of 8 \| 2\.5e-13 \| [0-9.e-]+ \|", text)
+    assert "strategy_means.csv | run_label" not in text, "only the changed column is listed"
+
+
+def test_a_figure_that_differs_is_named(root: Path) -> None:
+    earlier = earlier_copy(root)
+    with open(earlier / "primary_curve.png", "ab") as handle:
+        handle.write(b"\0")
+    text = build(root, "--compare-with", str(earlier))
+    assert "| primary_curve.png | (bytes) | not a table |" in text
+
+
+def test_a_changed_row_count_is_reported_as_a_shape_difference(root: Path) -> None:
+    earlier = earlier_copy(root)
+    path = earlier / "sensitivity" / "n_init_1" / "targets.csv"
+    pd.read_csv(path, dtype=str, keep_default_na=False).iloc[:-1].to_csv(path, index=False)
+    text = build(root, "--compare-with", str(earlier))
+    assert "| sensitivity/n_init_1/targets.csv | (shape) |" in text
+
+
+def test_settings_that_differ_only_in_what_the_earlier_run_did_not_record_are_the_same(root: Path) -> None:
+    earlier = earlier_copy(root)
+    for path in (earlier / "settings.json", earlier / "sensitivity" / "n_init_1" / "settings.json"):
+        edit_settings(path, **{key: None for key in SETTINGS_RECORDED_ONLY_NOW})
+    text = build(root, "--compare-with", str(earlier))
+    assert "Bit-for-bit: **yes**." in text
+    assert "| earlier | not recorded | not recorded |" in text
+    edit_settings(earlier / "settings.json", budget=99)
+    assert "| settings.json | budget | 100 | 99 |" in build(root, "--compare-with", str(earlier))
+
+
+def test_files_written_by_only_one_run_are_listed_not_compared(root: Path) -> None:
+    earlier = earlier_copy(root)
+    (earlier / "targets.csv").unlink()
+    (earlier / "old_smoke").mkdir()
+    for k in range(3):
+        (earlier / "old_smoke" / f"f{k}.csv").write_text("a\n1\n", encoding="utf-8")
+    text = build(root, "--compare-with", str(earlier))
+    assert f"All {compared_files(earlier) - 3} files that both runs wrote are identical byte for byte." in text
+    assert "Only in this run: targets.csv." in text
+    assert "Only in the earlier folder: old_smoke/ (3 files)." in text
