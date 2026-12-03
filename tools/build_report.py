@@ -36,7 +36,7 @@ from src.intervals import bootstrap_ratio_band  # noqa: E402
 from src.run import NOT_AVAILABLE, SPECIFICATION  # noqa: E402
 from src.dataset import N_SEQUENCES  # noqa: E402
 from src.figures import FIGURES, SENSITIVITY_ORDER as FIGURE_ORDER  # noqa: E402
-from src.plots import FIG3_SPLIT_LABELS  # noqa: E402
+from src.plots import FIG3_SPLIT_LABELS, REPORT_DPI  # noqa: E402
 read = lambda name: pd.read_csv(RES / f"{name}.csv", low_memory=False)
 settings = json.loads((RES / "settings.json").read_text(encoding="utf-8"))
 N, LABEL = settings["trials"], settings["label"]
@@ -513,9 +513,9 @@ def caption_sensitivity() -> str:
     clear = [name(r.config) for r in points.itertuples() if r.ucb_lo > r.random_mean]
     text = (f"**Fig 5.** UCB's mean AUC with its 95% bootstrap interval over trials in each sensitivity configuration "
             f"({int(points.n_trials.iloc[0])} trials each); hollow markers are that configuration's own random, the "
-            f"dashed line random in the main study on the same seeds ({baseline:.2f} °C). UCB's mean is above its "
-            f"configuration's random under {listed(above)} and below it under {listed(below)}; its marginal "
-            f"interval lies wholly above that random's mean only under {listed(clear)}.")
+            f"dashed line random in the main study on the same seeds ({baseline:.2f} °C). UCB's mean is higher than "
+            f"its configuration's random under {listed(above)} and lower under {listed(below)}; its marginal "
+            f"interval lies wholly higher than that random's mean only under {listed(clear)}.")
     text += paired_sentence(points, name)
     n_init = points[points.config.str.startswith("n_init")]
     moved = n_init[n_init.random_identical_picks < 1]
@@ -569,11 +569,26 @@ def figures_section() -> str:
                 5: caption_sensitivity, 6: caption_predicted_vs_measured}
     blocks = [f"PNGs at 300 dpi in `{FIGURE_FOLDER.relative_to(ROOT).as_posix()}`, drawn by "
               "`python -m src.main --figures` (src/figures.py); every number in a caption is read from the figure's "
-              "own CSV beside it or from the result CSVs. Each strategy has one colour in every figure."]
+              "own CSV beside it or from the result CSVs. Each strategy has one colour in every figure. Each "
+              "figure is drawn at the width it is placed at and shown here at that width, so its text is at its "
+              "printed size."]
     for number, name in FIGURES.items():
-        image = Path(os.path.relpath(FIGURE_FOLDER / f"{name}.png", OUT.parent)).as_posix()
-        blocks.append(f"![Fig {number}]({image})\n\n{captions[number]()}")
+        png = FIGURE_FOLDER / f"{name}.png"
+        image = Path(os.path.relpath(png, OUT.parent)).as_posix()
+        blocks.append(f'<img src="{image}" alt="Fig {number}" width="{css_width(png)}">\n\n{captions[number]()}')
     return "\n\n".join(blocks)
+
+
+def css_width(png: Path) -> int:
+    """The width a figure was drawn at, in CSS pixels (96 per inch), read from the PNG itself.
+
+    Shown at that width the figure's text is at its nominal point size, so one
+    PNG serves this report and the Word draft that places it at the same width.
+    """
+    data = png.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR", f"{png} is not a PNG"
+    pixels = int.from_bytes(data[16:20], "big")
+    return round(pixels / REPORT_DPI * 96)
 
 
 figures_body = figures_section()

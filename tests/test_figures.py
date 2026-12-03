@@ -24,6 +24,7 @@ from src import run
 from src.analyse import T50_FLOOR
 from src.dataset import load_study_set
 from src.intervals import Band, Interval
+from tests.text_layout import measure
 
 SMALL_RUN = "small"  # tests/conftest.py
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
@@ -190,7 +191,6 @@ def test_fig3_split_labels_are_the_names_the_report_uses() -> None:
 def test_fig3_is_a_two_by_two_grid_drawn_at_the_report_column_width(drawn) -> None:
     plots.plot_report_model_quality(fig3_rows(), Path("f.png"))
     figure = drawn[0]
-    assert plots.REPORT_COLUMN_WIDTH == 3.3
     assert figure.get_size_inches()[0] == pytest.approx(3.3), "drawn at the width it is printed, so 8 pt stays 8 pt"
     assert len(figure.axes) == 4, "one y-axis per panel: no twin axes"
     columns = sorted({round(axis.get_position().x0, 3) for axis in figure.axes})
@@ -228,7 +228,7 @@ def test_fig5_draws_ucb_in_its_colour_and_random_as_reference(drawn) -> None:
     figure = drawn[0]
     assert strategy_colours(figure) == {s: plots.STRATEGY_COLOURS[s] for s in ("random", "ucb")}
     baseline = [line for line in figure.axes[0].get_lines() if line.get_label() == "_baseline"]
-    assert len(baseline) == 1 and baseline[0].get_ydata()[0] == 58.71
+    assert len(baseline) == 1 and baseline[0].get_xdata()[0] == 58.71, "configurations are rows, AUC runs along x"
     assert baseline[0].get_color() == plots.STRATEGY_COLOURS["random"]
     assert_report_axes(figure, 1)
 
@@ -240,5 +240,78 @@ def test_fig6_draws_the_identity_line_and_names_r(drawn) -> None:
     figure = drawn[0]
     assert_report_axes(figure, 1)
     assert any(line.get_label() == "identity" for line in figure.axes[0].get_lines())
-    text = " ".join(t.get_text() for t in figure.axes[0].texts)
+    text = " ".join(t.get_text() for t in figure.texts)  # below the plot, clear of the points
     assert "r = 0.79" in text and "0.80" in text and "t-interval over seeds" in text
+
+
+# --- every figure at the width it is placed at, its text at nominal size ---
+
+@pytest.fixture
+def laid_out(monkeypatch, tmp_path: Path) -> list[plt.Figure]:
+    """Every figure a plot function saves, laid out by the real _save and kept open."""
+    kept: list[plt.Figure] = []
+    close = plt.close  # the real one: the patched close only keeps the figure
+    monkeypatch.setattr(plots.plt, "close", lambda figure=None: kept.append(figure))
+    yield kept
+    for figure in kept:
+        close(figure)
+
+
+def rising(start: float, stop: float, n: int = 100, method: str = "bootstrap") -> Band:
+    estimate = np.linspace(start, stop, n)
+    return Band(estimate, estimate - 0.4, estimate + 0.4, "trials", method)
+
+
+def draw_realistic(number: int, path: Path) -> None:
+    """Each figure on synthetic data shaped like the main study's."""
+    levels = dict(zip(STRATEGIES, (58.9, 56.0, 61.9, 61.9)))
+    if number == 1:
+        plots.plot_report_best_so_far({s: rising(52.0, top) for s, top in levels.items()}, path)
+    elif number == 2:
+        ends = {"paper": (0.46, 0.68, 1.0, 1.0), "soft": (0.89, 0.76, 1.0, 1.0)}
+        plots.plot_report_fraction_reached({t: {s: rising(0.0, e, method="Wilson") for s, e in zip(STRATEGIES, end)}
+                                            for t, end in ends.items()}, path)
+    elif number == 3:
+        plots.plot_report_model_quality(fig3_rows(), path)
+    elif number == 4:
+        plots.plot_report_noise_bound({s: rising(0.2, 0.6, n=10) for s in STRATEGIES[1:]}, path, bin_width=10)
+    elif number == 5:
+        names = list(plots.CONFIG_NAMES)
+        points = pd.DataFrame({"config": names, "ucb_mean": np.linspace(56.0, 60.0, len(names)),
+                               "ucb_lo": np.linspace(55.5, 59.5, len(names)), "ucb_hi": np.linspace(56.5, 60.5, len(names)),
+                               "ucb_interval": "bootstrap over trials", "random_mean": 58.7})
+        plots.plot_report_sensitivity(points, path, baseline=58.71)
+    else:
+        measured = np.linspace(39.2, 64.4, 187)
+        plots.plot_report_predicted_vs_measured(measured, measured + np.sin(measured) * 3, path, r_seed=0.79,
+                                                r_mean=0.80, r_interval=Interval(0.79, 0.80, "seeds", "t-interval"))
+
+
+def test_the_placed_widths_are_the_word_drafts() -> None:
+    assert plots.REPORT_WIDTHS == {1: 4.5, 2: 4.5, 3: 3.3, 4: 4.5, 5: 4.5, 6: 3.0}
+    assert set(plots.REPORT_WIDTHS) == set(figures.FIGURES)
+
+
+@pytest.mark.parametrize("number", sorted(figures.FIGURES))
+def test_each_figure_is_drawn_at_its_placed_width_with_its_text_whole(laid_out, tmp_path: Path, number: int) -> None:
+    draw_realistic(number, tmp_path / "f.png")
+    figure = laid_out[0]
+    assert figure.get_size_inches()[0] == pytest.approx(plots.REPORT_WIDTHS[number]), "drawn at the placed width"
+    layout = measure(figure)
+    assert layout.smallest_pt >= 8, f"Fig {number}: text at {layout.smallest_pt} pt prints under 8 pt"
+    assert layout.overlaps == [], f"Fig {number}: overlapping text {layout.overlaps}"
+    assert layout.clipped == [], f"Fig {number}: text past the edge {layout.clipped}"
+
+
+def test_the_layout_check_sees_overlap_and_clipping() -> None:
+    figure, axis = plt.subplots(figsize=(2, 2))
+    axis.set_xticks([])
+    axis.set_yticks([])  # no layout step here, so default tick labels would sit past the edge too
+    axis.text(0.5, 0.5, "first label", fontsize=8)
+    axis.text(0.5, 0.5, "second label", fontsize=8)
+    axis.text(1.6, 0.5, "past the right edge", fontsize=7)
+    layout = measure(figure)
+    plt.close(figure)
+    assert layout.smallest_pt == 7
+    assert ("'first label'", "'second label'") in layout.overlaps
+    assert layout.clipped == ["'past the right edge'"]
