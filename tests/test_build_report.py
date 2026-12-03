@@ -234,6 +234,12 @@ def test_captions_carry_the_numbers_of_the_figure_csvs(root: Path) -> None:
     assert "leaky baseline" in found[3] and "range over 2 blocks" in found[3]
 
 
+def test_the_fig3_caption_names_the_split_labels_drawn_in_the_figure(root: Path) -> None:
+    found = captions(build(root))
+    assert "one panel per metric" in found[3]
+    assert "labelled buffered grouped, block-holdout and random (leaky)" in found[3]
+
+
 def test_the_fig5_caption_explains_random_and_names_the_runs_not_drawn(root: Path) -> None:
     caption = captions(build(root))[5]
     assert "Under N_init = 1 random's picks are identical seed by seed to the main study's" in caption

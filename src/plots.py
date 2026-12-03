@@ -20,6 +20,7 @@ matplotlib.use("Agg")  # files only, no window
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
+from matplotlib.ticker import MaxNLocator  # noqa: E402
 
 from src.dataset import TARGET_PAPER, TARGET_SOFT  # noqa: E402
 from src.intervals import Band, Interval  # noqa: E402
@@ -28,8 +29,13 @@ STRATEGY_COLOURS = {"random": "#2a78d6", "ucb": "#eb6834", "ucb_positive": "#1ba
 MODEL_COLOURS = {"gp": "#2a78d6", "baseline": "#eb6834"}
 SPLIT_NAMES = {"buffered_grouped_cv": "buffered grouped 10-fold", "block_holdout": "block-holdout",
                "random_kfold": "random 10-fold, LEAKY BASELINE"}
+FIG3_SPLIT_LABELS = {"buffered_grouped_cv": "buffered grouped", "block_holdout": "block-holdout",
+                     "random_kfold": "random (leaky)"}  # the names docs/REPORT.md uses
+FIG3_METRIC_AXIS = {"balanced_accuracy": "balanced\naccuracy\n(0-1)", "auroc": "AUROC\n(0-1)",
+                    "pearson_r": "Pearson r\n(-1 to 1)", "mae": "MAE of\npredicted\nT50 (°C)"}  # METRIC_AXIS, wrapped
 TEXT, MUTED, GRID = "#0b0b0b", "#52514e", "#e4e3df"
 REPORT_DPI = 300
+REPORT_COLUMN_WIDTH = 3.3  # inches: one printed column; Fig 3 is drawn at it
 REPORT_METRICS = ("balanced_accuracy", "auroc", "pearson_r", "mae")
 METRIC_AXIS = {"balanced_accuracy": "balanced accuracy (0-1)", "auroc": "AUROC (0-1)",
                "pearson_r": "Pearson r (-1 to 1)", "mae": "MAE of predicted T50 (°C)"}
@@ -196,36 +202,37 @@ def plot_report_fraction_reached(bands_by_target: dict[str, dict[str, Band]], pa
 
 
 def plot_report_model_quality(summary: pd.DataFrame, path: Path) -> None:
-    """Fig 3: GP model quality under the three splits, one row per metric (spec 3.3, 4).
+    """Fig 3: GP model quality under the three splits, 2 x 2, one panel per metric (spec 3.3, 4).
 
-    Buffered grouped and random 10-fold show the t-interval over seeds,
-    block-holdout the range over blocks. Random 10-fold is the leaky baseline:
-    hollow and grey, and named so on its axis label.
+    Drawn at REPORT_COLUMN_WIDTH, the width it is printed at, so its text keeps
+    its point size. Splits carry the report's own short names, on the left
+    column only; which interval each split shows (t-interval over seeds, range
+    over blocks) is in the caption. Random 10-fold is the leaky baseline:
+    hollow and grey.
     """
-    splits = ("buffered_grouped_cv", "block_holdout", "random_kfold")
-    names = {"buffered_grouped_cv": "buffered grouped 10-fold", "block_holdout": "block-holdout",
-             "random_kfold": "random 10-fold, LEAKY BASELINE"}
-    figure, axes = plt.subplots(len(REPORT_METRICS), 1, figsize=(7, 7.2))
-    for axis, metric in zip(axes, REPORT_METRICS):
-        rows = summary[summary["metric"] == metric].set_index("split").reindex(list(splits))
+    splits = list(FIG3_SPLIT_LABELS)
+    figure, grid = plt.subplots(2, 2, figsize=(REPORT_COLUMN_WIDTH, 5.4), sharey=True)
+    for axis, metric in zip(grid.flat, REPORT_METRICS):
+        rows = summary[summary["metric"] == metric].set_index("split").reindex(splits)
         for y, split in enumerate(splits):
             row = rows.loc[split]
             leaky = split == "random_kfold"
             axis.hlines(y, row["mean_lo"], row["mean_hi"], color=MUTED if leaky else TEXT, linewidth=2)
             axis.plot(row["mean"], y, "o", markersize=8, color=MUTED if leaky else TEXT,
                       markerfacecolor="white" if leaky else TEXT, label="_split")
-            axis.annotate(f"{row['mean']:.3f}", (row["mean_hi"], y), xytext=(6, 0), textcoords="offset points",
-                          va="center", fontsize=8, color=MUTED if leaky else TEXT)
-        what = {split: "95% t-interval over seeds" if rows.loc[split, "mean_interval"].startswith("t-interval")
-                else rows.loc[split, "mean_interval"] for split in splits}
-        axis.set_yticks(range(len(splits)), [f"{names[s]}\n({what[s]})" for s in splits], fontsize=8)
-        axis.set_ylim(len(splits) - 0.5, -0.5)
-        _style(axis, METRIC_AXIS[metric], "", "")
-        axis.margins(x=0.15)
-    axes[0].set_ylabel("split (interval)", color=MUTED)
-    axes[0].set_title("GP model quality, pooled out of fold\nmean and split-to-split variation, not a CI on accuracy",
-                      color=TEXT, loc="left")
-    _save(figure, path, dpi=REPORT_DPI)
+            axis.annotate(f"{row['mean']:.3f}", (row["mean"], y), xytext=(0, 7), textcoords="offset points",
+                          ha="center", va="bottom", fontsize=8, color=MUTED if leaky else TEXT)
+        axis.set_yticks(range(len(splits)), list(FIG3_SPLIT_LABELS.values()), fontsize=8)
+        axis.set_ylim(len(splits) - 0.4, -0.75)
+        _style(axis, FIG3_METRIC_AXIS[metric], "", "")
+        axis.xaxis.set_major_locator(MaxNLocator(nbins=3, steps=[1, 2, 5, 10]))
+        axis.margins(x=0.4)
+    for axis in grid[:, 1]:
+        axis.tick_params(labelleft=False)
+    figure.suptitle("GP model quality, pooled out of fold\nmean and split-to-split variation,\nnot a CI on accuracy",
+                    color=TEXT, fontsize=plt.rcParams["axes.titlesize"], x=0.02, ha="left")
+    figure.subplots_adjust(left=0.35, right=0.93, top=0.83, bottom=0.165, wspace=0.15, hspace=0.95)
+    _save(figure, path, dpi=REPORT_DPI, tight=False)  # tight_layout let the MAE label run off the right edge
 
 
 def plot_report_noise_bound(bands: dict[str, Band], path: Path, *, bin_width: int) -> None:

@@ -176,16 +176,41 @@ def test_fig2_has_one_panel_per_target(drawn) -> None:
     assert_report_axes(figure, 2)
 
 
-def test_fig3_marks_random_10_fold_as_the_leaky_baseline(drawn) -> None:
-    rows = [{"split": split, "metric": metric, "mean": 0.8, "mean_lo": 0.7, "mean_hi": 0.9,
-             "mean_interval": "range over blocks" if split == "block_holdout" else "t-interval over seeds"}
-            for split in ("buffered_grouped_cv", "block_holdout", "random_kfold") for metric in plots.REPORT_METRICS]
-    plots.plot_report_model_quality(pd.DataFrame(rows), Path("f.png"))
+def fig3_rows() -> pd.DataFrame:
+    return pd.DataFrame([{"split": split, "metric": metric, "mean": 0.8, "mean_lo": 0.7, "mean_hi": 0.9,
+                          "mean_interval": "range over blocks" if split == "block_holdout" else "t-interval over seeds"}
+                         for split in plots.FIG3_SPLIT_LABELS for metric in plots.REPORT_METRICS])
+
+
+def test_fig3_split_labels_are_the_names_the_report_uses() -> None:
+    assert plots.FIG3_SPLIT_LABELS == {"buffered_grouped_cv": "buffered grouped", "block_holdout": "block-holdout",
+                                       "random_kfold": "random (leaky)"}
+
+
+def test_fig3_is_a_two_by_two_grid_drawn_at_the_report_column_width(drawn) -> None:
+    plots.plot_report_model_quality(fig3_rows(), Path("f.png"))
     figure = drawn[0]
-    assert_report_axes(figure, 4)
-    labels = [tick.get_text() for tick in figure.axes[0].get_yticklabels()]
-    assert any("LEAKY BASELINE" in label for label in labels)
+    assert plots.REPORT_COLUMN_WIDTH == 3.3
+    assert figure.get_size_inches()[0] == pytest.approx(3.3), "drawn at the width it is printed, so 8 pt stays 8 pt"
+    assert len(figure.axes) == 4, "one y-axis per panel: no twin axes"
+    columns = sorted({round(axis.get_position().x0, 3) for axis in figure.axes})
+    rows = sorted({round(axis.get_position().y0, 3) for axis in figure.axes})
+    assert len(columns) == 2 and len(rows) == 2, "four panels in two rows of two"
+    for axis in figure.axes:
+        assert "(" in axis.get_xlabel() and axis.get_xlabel().endswith(")"), f"unit missing: {axis.get_xlabel()!r}"
+        shown = [tick.get_text() for tick in axis.get_yticklabels() if tick.get_visible()]
+        if round(axis.get_position().x0, 3) == columns[0]:
+            assert shown == list(plots.FIG3_SPLIT_LABELS.values()), "split names on the left column"
+        else:
+            assert shown == [], "the right column shares the left column's split names"
     assert "°C" in figure.axes[3].get_xlabel(), "MAE is in degrees"
+
+
+def test_fig3_draws_random_10_fold_hollow_as_the_leaky_baseline(drawn) -> None:
+    plots.plot_report_model_quality(fig3_rows(), Path("f.png"))
+    for axis in drawn[0].axes:
+        faces = [line.get_markerfacecolor() for line in axis.get_lines() if line.get_label() == "_split"]
+        assert faces[2] == "white" and "white" not in faces[:2], "only random 10-fold is hollow"
 
 
 def test_fig4_draws_the_three_model_strategies_binned(drawn) -> None:

@@ -36,6 +36,7 @@ from src.intervals import bootstrap_ratio_band  # noqa: E402
 from src.run import NOT_AVAILABLE, SPECIFICATION  # noqa: E402
 from src.dataset import N_SEQUENCES  # noqa: E402
 from src.figures import FIGURES, SENSITIVITY_ORDER as FIGURE_ORDER  # noqa: E402
+from src.plots import FIG3_SPLIT_LABELS  # noqa: E402
 read = lambda name: pd.read_csv(RES / f"{name}.csv", low_memory=False)
 settings = json.loads((RES / "settings.json").read_text(encoding="utf-8"))
 N, LABEL = settings["trials"], settings["label"]
@@ -451,7 +452,9 @@ def caption_model_quality() -> str:
     n_seeds = len(rows["buffered_grouped_cv"].loc["pearson_r", "values"].split())
     n_blocks = len(rows["block_holdout"].loc["pearson_r", "values"].split())
     three = lambda metric: " / ".join(f"{rows[s].loc[metric, 'mean']:.3f}" for s in rows)
-    return (f"**Fig 3.** GP model quality under the three splits, pooled out of fold, one row per metric. Buffered "
+    labels = list(FIG3_SPLIT_LABELS.values())
+    return (f"**Fig 3.** GP model quality under the three splits, pooled out of fold, one panel per metric, splits "
+            f"labelled {labels[0]}, {labels[1]} and {labels[2]}. Buffered "
             f"grouped and random 10-fold show the mean over {n_seeds} fold-assignment seeds with its 95% t-interval, "
             f"block-holdout the mean with its range over {n_blocks} blocks; both are split-to-split variation, not a "
             f"confidence interval on accuracy. Random 10-fold, drawn hollow, is the leaky baseline, a contrast only. "
