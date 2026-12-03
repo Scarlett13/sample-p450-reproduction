@@ -1,0 +1,49 @@
+{
+  "label": "report figures from results",
+  "seed": 0,
+  "source": "results",
+  "dpi": 300,
+  "bin_width": 10,
+  "fig6_fold_seed": 0,
+  "figures": {
+    "1": "fig1_best_so_far",
+    "2": "fig2_fraction_reached",
+    "3": "fig3_model_quality",
+    "4": "fig4_noise_bound_binned",
+    "5": "fig5_sensitivity_ucb_auc",
+    "6": "fig6_predicted_vs_measured"
+  },
+  "bootstrap_resamples": 10000,
+  "bootstrap_method": "percentile",
+  "bootstrap_unit": "trials (whole trials resampled)",
+  "bootstrap_seed": 0,
+  "confidence_level": 0.95,
+  "status": "complete",
+  "started_at": "2026-12-03T11:07:11+01:00",
+  "finished_at": "2026-12-03T11:07:43+01:00",
+  "wall_seconds": {
+    "total": 32.0
+  },
+  "traceable": true,
+  "allow_dirty": false,
+  "provenance": {
+    "commit": "5180dd949dfbae2b498a073a0ea0c8c59e0e8bcd",
+    "code_state": "clean",
+    "dirty_paths": [],
+    "specification": {
+      "path": "docs/specification.pdf",
+      "sha256": "f6f994f20873da1cadca966569053eafb44e9178e30bf084caaac6f4c598bff1"
+    },
+    "python": "3.14.2",
+    "libraries": {
+      "numpy": "2.5.5",
+      "scipy": "1.18.1",
+      "scikit-learn": "1.9.1",
+      "pandas": "3.1.1",
+      "matplotlib": "3.11.2",
+      "joblib": "1.6.0",
+      "threadpoolctl": "3.8.0"
+    },
+    "platform": "Windows-11-10.0.26200-SP0"
+  }
+}
