@@ -11,19 +11,25 @@ n_jobs timing table) are earlier one-off measurements and say so.
 ## Traceability
 
 A result is traceable when the run recorded its commit and nothing under src/, tests/,
-data/ or pyproject.toml differed from it. Runs refuse to start otherwise, unless
---allow-dirty is passed; this table records which results that applies to.
+data/, pyproject.toml or docs/specification.pdf differed from it. Runs refuse to start
+otherwise, unless --allow-dirty is passed; this table records which results that applies to.
+Each run also records the SHA-256 of the specification it implements (first 12 characters below).
 
-| Result | Traceable | Code state | Commit | --allow-dirty |
-|---|---|---|---|---|
-| main study | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False |
-| sensitivity matern | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False |
-| sensitivity compact24 | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False |
-| sensitivity n_init_1 | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False |
-| sensitivity n_init_3 | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False |
-| sensitivity n_init_5 | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False |
-| sensitivity n_init_10 | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False |
-| sensitivity n_init_15 | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False |
+| Result | Traceable | Code state | Commit | --allow-dirty | Specification SHA-256 |
+|---|---|---|---|---|---|
+| main study | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False | not recorded |
+| sensitivity matern | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False | not recorded |
+| sensitivity compact24 | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False | not recorded |
+| sensitivity n_init_1 | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False | not recorded |
+| sensitivity n_init_3 | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False | not recorded |
+| sensitivity n_init_5 | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False | not recorded |
+| sensitivity n_init_10 | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False | not recorded |
+| sensitivity n_init_15 | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False | not recorded |
+| report figures | traceable | clean | 5180dd949dfbae2b498a073a0ea0c8c59e0e8bcd | False | f6f994f20873 |
+
+The specification with SHA-256 `f6f994f20873da1cadca966569053eafb44e9178e30bf084caaac6f4c598bff1` governed 1 of 9 results. It is the `docs/specification.pdf` in this checkout.
+
+8 of 9 results recorded no specification hash (the run predates specification recording).
 
 ## Reproducibility check
 
@@ -50,7 +56,7 @@ settings.json, apart from the provenance and timing that only a run with provena
 | sensitivity/n_init_3/settings.json | n_jobs | 6 | "absent" |
 | sensitivity/n_init_5/settings.json | n_jobs | 6 | "absent" |
 
-Only in this run: none.
+Only in this run: figures/ (11 files).
 
 Only in the earlier folder: REPORT_old_10_trial_stale.md, results_block.txt, smoke.log, smoke20.err, smoke20.log, smoke20_sensitivity.err, smoke20_sensitivity.log, smoke/ (20 files), smoke20/ (175 files).
 
@@ -482,6 +488,34 @@ The N_init = 1 run reproduces the main study on the same seeds bit for bit, as i
 
 In the Matern run, 9% of 58,401 regressor fits have noise_level at its lower bound and 0% have the length scale at its upper bound (descriptive counts, no inference).
 
+## Figures
+
+PNGs at 300 dpi in `results/figures`, drawn by `python -m src.main --figures` (src/figures.py); every number in a caption is read from the figure's own CSV beside it or from the result CSVs. Each strategy has one colour in every figure.
+
+![Fig 1](../results/figures/fig1_best_so_far.png)
+
+**Fig 1.** Best active T50 so far against the number of experiments, mean over 1,000 trials per strategy with its 95% bootstrap band over trials; dashed lines mark the paper (61.88 °C) and soft (58.80 °C) targets. UCB's mean is below random's at 99 of 100 experiments; after experiment 100 it is 61.50 °C against random's 61.51 °C, and ucb_positive and expected_ucb are at 64.39 and 64.39 °C.
+
+![Fig 2](../results/figures/fig2_fraction_reached.png)
+
+**Fig 2.** Fraction of the 1,000 trials per strategy that have reached each target after each experiment, initial draw included, with 95% Wilson intervals over trials; one panel per target. After experiment 100: paper target (61.88 °C): random 45.6%, ucb 68.4%, ucb_positive 100.0%, expected_ucb 100.0%; soft target (58.80 °C): random 89.0%, ucb 75.6%, ucb_positive 100.0%, expected_ucb 100.0%.
+
+![Fig 3](../results/figures/fig3_model_quality.png)
+
+**Fig 3.** GP model quality under the three splits, pooled out of fold, one row per metric. Buffered grouped and random 10-fold show the mean over 10 fold-assignment seeds with its 95% t-interval, block-holdout the mean with its range over 8 blocks; both are split-to-split variation, not a confidence interval on accuracy. Random 10-fold, drawn hollow, is the leaky baseline, a contrast only. Buffered grouped / block-holdout / random: balanced accuracy 0.805 / 0.721 / 0.823, AUROC 0.884 / 0.802 / 0.895, Pearson r 0.796 / 0.575 / 0.806, MAE 2.171 / 3.390 / 2.085 °C.
+
+![Fig 4](../results/figures/fig4_noise_bound_binned.png)
+
+**Fig 4.** Fraction of GP regressor fits with noise_level at its lower bound, fits pooled in bins of 10 experiments, with 95% bootstrap intervals over trials (random fits no model): ucb 0.09 in experiments 1-10, highest 0.26 in 51-60, 0.07 in 91-100; ucb_positive 0.14 in experiments 1-10, highest 0.29 in 11-20, 0.00 in 91-100; expected_ucb 0.12 in experiments 1-10, highest 0.29 in 11-20, 0.00 in 91-100. The hypothesis test above compares only experiments 1-10 with 11-100; the bins show the shape inside the second window.
+
+![Fig 5](../results/figures/fig5_sensitivity_ucb_auc.png)
+
+**Fig 5.** UCB's mean AUC with its 95% bootstrap interval over trials in each sensitivity configuration (200 trials each); hollow markers are that configuration's own random, the dashed line random in the main study on the same seeds (58.71 °C). UCB's mean is above its configuration's random under N_init = 15, compact24 and Matérn and below it under N_init = 1, N_init = 3, N_init = 5 and N_init = 10; its interval lies wholly above that random only under compact24 and Matérn. Random fits no model, yet its mean AUC moves across the N_init runs from 58.60 to 58.93 °C (a range of 0.33 °C). The cause is the random streams, not its behaviour: a trial draws its N_init initial sequences in one draw without replacement from a stream of their own, which gives a different set for each N_init, and the selection stream then starts at experiment N_init + 1 over the 518 - N_init sequences left, so the same random numbers pick different sequences. Per seed it shares on average 38 to 61 of its 100 picks with the main study, but every run's 100 picks are a uniform draw without replacement from the 518 sequences, so the expected AUC is the same. Paired differences from the main study on the same seeds, °C with 95% bootstrap intervals over trials: N_init = 3 +0.22 [-0.11, +0.54], N_init = 5 +0.20 [-0.15, +0.56], N_init = 10 +0.03 [-0.37, +0.43], N_init = 15 -0.11 [-0.51, +0.30]; every interval contains 0, so no run differs from the main study beyond chance. Under N_init = 1, compact24 and Matérn random's picks are identical seed by seed to the main study's, so its AUC is 58.71 °C in each, as it should be: Matérn and compact24 change only the model, which random never uses, and N_init = 1 is the main study's own setting.
+
+![Fig 6](../results/figures/fig6_predicted_vs_measured.png)
+
+**Fig 6.** Predicted against measured T50 under buffered grouped 10-fold, fold-assignment seed 0, each sequence predicted by the fold model that held it out; the dashed line is identity. Pearson r = 0.794 for this assignment; over all 10 assignments the mean is 0.796 [0.791, 0.802] (95% t-interval over seeds). This is the regressor panel only, 187 active sequences, so it is comparable to the right-hand portion of the paper's Figure 1b, not to the whole figure with its inactive strips.
+
 ## Runtime
 
 Machine: i7-9850H (6 cores, 12 threads), 128 GB RAM. BLAS is pinned to one thread per
@@ -514,6 +548,7 @@ Recorded wall times (from settings.json; "not recorded" for runs that predate re
 
     python -m src.main --out results --n-jobs 6
     python -m src.main --sensitivity all --main-results results --out results --n-jobs 6
+    python -m src.main --figures --main-results results
     python tools/build_report.py . . --compare-with results_untraceable
 
 A run with any other size is labelled a smoke run.
