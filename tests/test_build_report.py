@@ -175,7 +175,8 @@ def test_the_hypothesis_is_supported_when_every_strategy_falls(root: Path) -> No
     set_at_bound(root, lambda strategy, late: not late)
     text = build(root)
     assert "## Hypothesis supported: the noise collapse is confined to early rounds" in text
-    assert "reversal" not in text
+    assert "The reversal between strategies is the finding" not in text
+    assert "the fraction rises after experiment 10" not in text
 
 
 def test_the_hypothesis_is_rejected_and_the_reversal_named_when_one_strategy_rises(root: Path) -> None:
@@ -236,7 +237,41 @@ def test_captions_carry_the_numbers_of_the_figure_csvs(root: Path) -> None:
 def test_the_fig5_caption_explains_random_and_names_the_runs_not_drawn(root: Path) -> None:
     caption = captions(build(root))[5]
     assert "Under N_init = 1 random's picks are identical seed by seed to the main study's" in caption
-    assert "Not finished when the figures were drawn: n_init_3, n_init_5, n_init_10, n_init_15, compact24, matern."         in caption
+    pending = "n_init_3, n_init_5, n_init_10, n_init_15, compact24, matern"
+    assert f"Not finished when the figures were drawn: {pending}." in caption
+
+
+def paired_random_ucb(root: Path) -> pd.Series:
+    path = root / "results" / RUN / "sensitivity" / "n_init_1" / "paired_primary_auc.csv"
+    paired = pd.read_csv(path)
+    return paired[(paired.strategy_a == "random") & (paired.strategy_b == "ucb")].iloc[0]
+
+
+def test_the_fig5_caption_gives_the_paired_differences_the_reversals_rest_on(root: Path) -> None:
+    caption = captions(build(root))[5]
+    assert ("The figure plots marginal means, while the reversals are established on paired differences, which are "
+            "the correct and more powerful comparison when every strategy runs on the same seeds.") in caption
+    row = paired_random_ucb(root)
+    assert (f"N_init = 1 {row.median_difference:+.3f} [{row.median_difference_lo:+.3f}, "
+            f"{row.median_difference_hi:+.3f}]") in caption
+    assert "Overlapping marginal intervals are not evidence against a paired result." in caption
+
+
+def test_a_paired_result_hidden_by_overlapping_marginal_intervals_is_named(root: Path) -> None:
+    folder = root / "results" / RUN
+    points = pd.read_csv(folder / "figures" / "fig5_sensitivity_ucb_auc.csv")
+    points.loc[0, ["ucb_mean", "ucb_lo", "ucb_hi", "random_mean", "random_lo", "random_hi"]] = \
+        [58.9, 58.4, 59.3, 58.6, 58.3, 58.9]
+    points.to_csv(folder / "figures" / "fig5_sensitivity_ucb_auc.csv", index=False)
+    path = folder / "sensitivity" / "n_init_1" / "paired_primary_auc.csv"
+    paired = pd.read_csv(path)
+    pair = (paired.strategy_a == "random") & (paired.strategy_b == "ucb")
+    paired.loc[pair, ["median_difference", "median_difference_lo", "median_difference_hi"]] = [-0.639, -1.137, -0.134]
+    paired.to_csv(path, index=False)
+    caption = captions(build(root))[5]
+    assert "N_init = 1 -0.639 [-1.137, -0.134]" in caption
+    assert ("Under N_init = 1 the paired interval excludes zero although the marginal intervals overlap. "
+            "Overlapping marginal intervals are not evidence against a paired result.") in caption
 
 
 def test_figures_not_drawn_yet_are_reported_not_invented(root: Path) -> None:

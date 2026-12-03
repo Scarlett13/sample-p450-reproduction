@@ -474,6 +474,28 @@ def caption_noise_bound() -> str:
             f"the shape inside the second window.")
 
 
+def paired_sentence(points: pd.DataFrame, name) -> str:
+    """The paired differences the reversals rest on, beside the marginal means the figure plots (spec 2.7)."""
+    rows, hidden, interval = [], [], ""
+    for point in points.itertuples():
+        paired = pd.read_csv(RES / "sensitivity" / point.config / "paired_primary_auc.csv")
+        pair = paired[(paired.strategy_a == "random") & (paired.strategy_b == "ucb")].iloc[0]
+        interval = pair.median_difference_interval
+        rows.append(f"{name(point.config)} {pair.median_difference:+.3f} [{pair.median_difference_lo:+.3f}, "
+                    f"{pair.median_difference_hi:+.3f}]")
+        marginal_overlap = point.ucb_lo <= point.random_hi and point.random_lo <= point.ucb_hi
+        paired_excludes_zero = not pair.median_difference_lo <= 0 <= pair.median_difference_hi
+        if marginal_overlap and paired_excludes_zero:
+            hidden.append(name(point.config))
+    text = (" The figure plots marginal means, while the reversals are established on paired differences, which are "
+            "the correct and more powerful comparison when every strategy runs on the same seeds. Median paired AUC "
+            f"difference, random - ucb, °C with 95% {interval}: {', '.join(rows)}.")
+    if hidden:
+        text += (f" Under {listed(hidden)} the paired interval excludes zero although the marginal intervals "
+                 "overlap.")
+    return text + " Overlapping marginal intervals are not evidence against a paired result."
+
+
 def caption_sensitivity() -> str:
     points = figure_csv(FIGURES[5])  # header only when no sensitivity run had finished
     drawn = list(points.get("config", []))
@@ -489,8 +511,9 @@ def caption_sensitivity() -> str:
     text = (f"**Fig 5.** UCB's mean AUC with its 95% bootstrap interval over trials in each sensitivity configuration "
             f"({int(points.n_trials.iloc[0])} trials each); hollow markers are that configuration's own random, the "
             f"dashed line random in the main study on the same seeds ({baseline:.2f} °C). UCB's mean is above its "
-            f"configuration's random under {listed(above)} and below it under {listed(below)}; its interval lies "
-            f"wholly above that random only under {listed(clear)}.")
+            f"configuration's random under {listed(above)} and below it under {listed(below)}; its marginal "
+            f"interval lies wholly above that random's mean only under {listed(clear)}.")
+    text += paired_sentence(points, name)
     n_init = points[points.config.str.startswith("n_init")]
     moved = n_init[n_init.random_identical_picks < 1]
     if len(n_init) > 1:
