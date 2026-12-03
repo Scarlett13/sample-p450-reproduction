@@ -19,15 +19,15 @@
   "bootstrap_seed": 0,
   "confidence_level": 0.95,
   "status": "complete",
-  "started_at": "2026-12-03T14:28:25+01:00",
-  "finished_at": "2026-12-03T14:28:45+01:00",
+  "started_at": "2026-12-03T14:47:15+01:00",
+  "finished_at": "2026-12-03T14:47:40+01:00",
   "wall_seconds": {
-    "total": 20.2
+    "total": 25.0
   },
   "traceable": true,
   "allow_dirty": false,
   "provenance": {
-    "commit": "b99bc62082c3f79a3d43daddbe1b1f11d5213a65",
+    "commit": "80dcc4011eedcdad6ea77a5efcbd8c0fc7bef20b",
     "code_state": "clean",
     "dirty_paths": [],
     "specification": {
