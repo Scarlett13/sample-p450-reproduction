@@ -8,8 +8,10 @@
 wrote is compared byte for byte, and a CSV that differs is compared value by value.
 """
 import argparse
+import hashlib
 import filecmp
 import json
+import os
 import re
 import sys
 from datetime import datetime
@@ -31,6 +33,9 @@ OUT = ARGS.out if ARGS.out is not None else ROOT / "docs" / "REPORT.md"
 SENSITIVITY_ORDER = ["matern", "compact24", "n_init_1", "n_init_3", "n_init_5", "n_init_10", "n_init_15"]
 sys.path.insert(0, str(ROOT))
 from src.intervals import bootstrap_ratio_band  # noqa: E402
+from src.run import NOT_AVAILABLE, SPECIFICATION  # noqa: E402
+from src.dataset import N_SEQUENCES  # noqa: E402
+from src.figures import FIGURES, SENSITIVITY_ORDER as FIGURE_ORDER  # noqa: E402
 read = lambda name: pd.read_csv(RES / f"{name}.csv", low_memory=False)
 settings = json.loads((RES / "settings.json").read_text(encoding="utf-8"))
 N, LABEL = settings["trials"], settings["label"]
@@ -142,7 +147,39 @@ def trace_row(name: str, folder_settings: dict) -> list[str]:
     state = code_state(folder_settings)
     flag = "traceable" if state == "clean" else "**WARNING: UNTRACEABLE RESULT**"
     return [name, flag, state, record.get("commit", "not available"),
-            str(folder_settings.get("allow_dirty", "not recorded"))]
+            str(folder_settings.get("allow_dirty", "not recorded")), short_hash(spec_hash(folder_settings))]
+
+
+def spec_hash(folder_settings: dict) -> str:
+    """The SHA-256 of the specification the run recorded, or "not recorded" for a run from before that."""
+    record = (folder_settings.get("provenance") or {}).get("specification") or {}
+    return record.get("sha256", "not recorded")
+
+
+def short_hash(digest: str) -> str:
+    return digest[:12] if len(digest) == 64 else digest
+
+
+def specification_lines(sources: list[dict]) -> str:
+    """Which specification governed how many results, and whether it is the one in this checkout."""
+    spec = ROOT / SPECIFICATION
+    now = hashlib.sha256(spec.read_bytes()).hexdigest() if spec.is_file() else NOT_AVAILABLE
+    digests = [spec_hash(folder_settings) for folder_settings in sources]
+    lines = []
+    for digest in dict.fromkeys(d for d in digests if d not in ("not recorded", NOT_AVAILABLE)):
+        if now == NOT_AVAILABLE:
+            where = "There is no `docs/specification.pdf` in this checkout to compare it with."
+        elif digest == now:
+            where = "It is the `docs/specification.pdf` in this checkout."
+        else:
+            where = f"It is NOT the `docs/specification.pdf` in this checkout, whose SHA-256 is `{now}`."
+        lines.append(f"The specification with SHA-256 `{digest}` governed {digests.count(digest)} of {len(digests)} "
+                     f"results. {where}")
+    for missing, reason in (("not recorded", "the run predates specification recording"),
+                            (NOT_AVAILABLE, "the file was missing when the run started")):
+        if missing in digests:
+            lines.append(f"{digests.count(missing)} of {len(digests)} results recorded no specification hash ({reason}).")
+    return "\n\n".join(lines)
 
 
 # --- sensitivity (runs may still be in progress) ---
@@ -150,8 +187,12 @@ pair_detail, sens_rows, sens_detail, sens_folder = [], [], [], RES / "sensitivit
 done = [sens_folder / name for name in SENSITIVITY_ORDER if (sens_folder / name / "ranking.csv").exists()]
 pending = [name for name in SENSITIVITY_ORDER if not (sens_folder / name / "ranking.csv").exists()]
 sens_settings = {f.name: json.loads((f / "settings.json").read_text(encoding="utf-8")) for f in done}
-trace_rows = [trace_row(LABEL if LABEL == "main study" else f"main run ({LABEL})", settings)] + [trace_row(f"sensitivity {name}", s)
-                                                              for name, s in sens_settings.items()]
+trace_sources = {LABEL if LABEL == "main study" else f"main run ({LABEL})": settings,
+                 **{f"sensitivity {name}": s for name, s in sens_settings.items()}}
+if (RES / "figures" / "settings.json").exists():
+    trace_sources["report figures"] = json.loads((RES / "figures" / "settings.json").read_text(encoding="utf-8"))
+trace_rows = [trace_row(name, folder_settings) for name, folder_settings in trace_sources.items()]
+specification_body = specification_lines(list(trace_sources.values()))
 untraceable = [row[0] for row in trace_rows if row[1] != "traceable"]
 for folder in done:
     ranking, pairs = pd.read_csv(folder / "ranking.csv"), pd.read_csv(folder / "pair_changes.csv")
@@ -360,6 +401,157 @@ def reproducibility(new_folder: Path, old_folder: Path) -> str:
 
 reproducibility_body = reproducibility(RES, ARGS.compare_with) if ARGS.compare_with is not None else ""
 
+
+# --- figures: one caption each, every number read from the figure CSVs (src/figures.py) ---
+FIGURE_FOLDER = RES / "figures"
+CONFIG_TEXT = {"n_init_1": "N_init = 1", "n_init_3": "N_init = 3", "n_init_5": "N_init = 5", "n_init_10": "N_init = 10",
+               "n_init_15": "N_init = 15", "compact24": "compact24", "matern": "Matérn"}
+
+
+def listed(names: list[str]) -> str:
+    """a, b and c; "none" when empty."""
+    if not names:
+        return "none"
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def figure_csv(name: str) -> pd.DataFrame:
+    return pd.read_csv(FIGURE_FOLDER / f"{name}.csv", low_memory=False)
+
+
+def caption_best_so_far() -> str:
+    curve = read("primary_curve")
+    curve = curve[curve["curve"].str.startswith("primary")].pivot(index="experiment", columns="strategy", values="mean")
+    last = curve.index.max()
+    below = int((curve["ucb"] < curve["random"]).sum())
+    return (f"**Fig 1.** Best active T50 so far against the number of experiments, mean over {N:,} trials per strategy "
+            f"with its 95% bootstrap band over trials; dashed lines mark the paper (61.88 °C) and soft (58.80 °C) "
+            f"targets. UCB's mean is below random's at {below} of {last} experiments; after experiment {last} it is "
+            f"{curve.loc[last, 'ucb']:.2f} °C against random's {curve.loc[last, 'random']:.2f} °C, and ucb_positive "
+            f"and expected_ucb are at {curve.loc[last, 'ucb_positive']:.2f} and {curve.loc[last, 'expected_ucb']:.2f} °C.")
+
+
+def caption_fraction_reached() -> str:
+    reached = figure_csv(FIGURES[2])
+    last = reached[reached.experiment == reached.experiment.max()]
+    per_target = []
+    for target_name, part in last.groupby("target_name", sort=False):
+        shares = ", ".join(f"{r.strategy} {100 * r.fraction:.1f}%" for r in part.itertuples())
+        per_target.append(f"{target_name} target ({part.target.iloc[0]:.2f} °C): {shares}")
+    return (f"**Fig 2.** Fraction of the {int(last.n_trials.iloc[0]):,} trials per strategy that have reached each "
+            f"target after each experiment, initial draw included, with 95% Wilson intervals over trials; one panel "
+            f"per target. After experiment {int(last.experiment.iloc[0])}: {'; '.join(per_target)}.")
+
+
+def caption_model_quality() -> str:
+    rows = {}
+    for split in ("buffered_grouped_cv", "block_holdout", "random_kfold"):
+        frame = read(f"model_quality_{split}")
+        rows[split] = frame[frame.model == "gp"].set_index("metric")
+    n_seeds = len(rows["buffered_grouped_cv"].loc["pearson_r", "values"].split())
+    n_blocks = len(rows["block_holdout"].loc["pearson_r", "values"].split())
+    three = lambda metric: " / ".join(f"{rows[s].loc[metric, 'mean']:.3f}" for s in rows)
+    return (f"**Fig 3.** GP model quality under the three splits, pooled out of fold, one row per metric. Buffered "
+            f"grouped and random 10-fold show the mean over {n_seeds} fold-assignment seeds with its 95% t-interval, "
+            f"block-holdout the mean with its range over {n_blocks} blocks; both are split-to-split variation, not a "
+            f"confidence interval on accuracy. Random 10-fold, drawn hollow, is the leaky baseline, a contrast only. "
+            f"Buffered grouped / block-holdout / random: balanced accuracy {three('balanced_accuracy')}, AUROC "
+            f"{three('auroc')}, Pearson r {three('pearson_r')}, MAE {three('mae')} °C.")
+
+
+def caption_noise_bound() -> str:
+    binned = figure_csv(FIGURES[4])
+    parts = []
+    for strategy, part in binned.groupby("strategy", sort=False):
+        first, peak, last = part.iloc[0], part.loc[part.fraction.idxmax()], part.iloc[-1]
+        parts.append(f"{strategy} {first.fraction:.2f} in experiments {first.first_experiment}-{first.last_experiment}, "
+                     f"highest {peak.fraction:.2f} in {peak.first_experiment}-{peak.last_experiment}, "
+                     f"{last.fraction:.2f} in {last.first_experiment}-{last.last_experiment}")
+    width = int(binned.last_experiment.iloc[0] - binned.first_experiment.iloc[0] + 1)
+    return (f"**Fig 4.** Fraction of GP regressor fits with noise_level at its lower bound, fits pooled in bins of "
+            f"{width} experiments, with 95% bootstrap intervals over trials (random fits no model): "
+            f"{'; '.join(parts)}. The hypothesis test above compares only experiments 1-10 with 11-100; the bins show "
+            f"the shape inside the second window.")
+
+
+def caption_sensitivity() -> str:
+    points = figure_csv(FIGURES[5])  # header only when no sensitivity run had finished
+    drawn = list(points.get("config", []))
+    pending = [config for config in FIGURE_ORDER if config not in drawn]
+    not_finished = f" Not finished when the figures were drawn: {', '.join(pending)}." if pending else ""
+    if not drawn:
+        return "**Fig 5.** Not drawn: no sensitivity run had finished." + not_finished
+    baseline = points.baseline_random_mean.iloc[0]
+    name = lambda config: CONFIG_TEXT.get(config, config)
+    above = [name(r.config) for r in points.itertuples() if r.ucb_mean > r.random_mean]
+    below = [name(r.config) for r in points.itertuples() if r.ucb_mean <= r.random_mean]
+    clear = [name(r.config) for r in points.itertuples() if r.ucb_lo > r.random_mean]
+    text = (f"**Fig 5.** UCB's mean AUC with its 95% bootstrap interval over trials in each sensitivity configuration "
+            f"({int(points.n_trials.iloc[0])} trials each); hollow markers are that configuration's own random, the "
+            f"dashed line random in the main study on the same seeds ({baseline:.2f} °C). UCB's mean is above its "
+            f"configuration's random under {listed(above)} and below it under {listed(below)}; its interval lies "
+            f"wholly above that random only under {listed(clear)}.")
+    n_init = points[points.config.str.startswith("n_init")]
+    moved = n_init[n_init.random_identical_picks < 1]
+    if len(n_init) > 1:
+        low, high = n_init.random_mean.min(), n_init.random_mean.max()
+        text += (f" Random fits no model, yet its mean AUC moves across the N_init runs from {low:.2f} to {high:.2f} °C "
+                 f"(a range of {high - low:.2f} °C). The cause is the random streams, not its behaviour: a trial draws "
+                 f"its N_init initial sequences in one draw without replacement from a stream of their own, which "
+                 f"gives a different set for each N_init, and the selection stream then starts at experiment "
+                 f"N_init + 1 over the {N_SEQUENCES} - N_init sequences left, so the same random numbers pick "
+                 f"different sequences.")
+    if len(moved):
+        excludes_zero = [name(r.config) for r in moved.itertuples()
+                         if not r.random_minus_baseline_lo <= 0 <= r.random_minus_baseline_hi]
+        differences = ", ".join(f"{name(r.config)} {r.random_minus_baseline:+.2f} [{r.random_minus_baseline_lo:+.2f}, "
+                                f"{r.random_minus_baseline_hi:+.2f}]" for r in moved.itertuples())
+        verdict = ("every interval contains 0, so no run differs from the main study beyond chance"
+                   if not excludes_zero else f"the interval excludes 0 under {listed(excludes_zero)}")
+        text += (f" Per seed it shares on average {moved.random_shared_picks_mean.min():.0f} to "
+                 f"{moved.random_shared_picks_mean.max():.0f} of its 100 picks with the main study, but every run's 100 "
+                 f"picks are a uniform draw without replacement from the {N_SEQUENCES} sequences, so the expected AUC "
+                 f"is the same. Paired differences from the main study on the same seeds, °C with 95% bootstrap "
+                 f"intervals over trials: {differences}; {verdict}.")
+    identical = [r.config for r in points.itertuples() if r.random_identical_picks == 1]
+    if identical:
+        same = points[points.config.isin(identical)].random_mean
+        text += (f" Under {listed([name(c) for c in identical])} random's picks are identical seed by seed to the main "
+                 f"study's, so its AUC is {same.iloc[0]:.2f} °C in {'each' if len(identical) > 1 else 'it'}")
+        text += (", as it should be: Matérn and compact24 change only the model, which random never uses, and "
+                 "N_init = 1 is the main study's own setting." if set(identical) == {"n_init_1", "compact24", "matern"}
+                 else ".")
+    return text + not_finished
+
+
+def caption_predicted_vs_measured() -> str:
+    scatter = figure_csv(FIGURES[6])
+    first = scatter.iloc[0]
+    return (f"**Fig 6.** Predicted against measured T50 under buffered grouped 10-fold, fold-assignment seed "
+            f"{int(first.fold_seed)}, each sequence predicted by the fold model that held it out; the dashed line is "
+            f"identity. Pearson r = {first.pearson_r:.3f} for this assignment; over all {int(first.n_seeds)} "
+            f"assignments the mean is {first.mean_pearson_r_over_seeds:.3f} [{first.mean_pearson_r_lo:.3f}, "
+            f"{first.mean_pearson_r_hi:.3f}] (95% {first.mean_pearson_r_interval}). This is the regressor panel only, "
+            f"{len(scatter)} active sequences, so it is comparable to the right-hand portion of the paper's Figure 1b, "
+            f"not to the whole figure with its inactive strips.")
+
+
+def figures_section() -> str:
+    if not (FIGURE_FOLDER / "settings.json").exists():
+        return "Not drawn yet. Draw them with `python -m src.main --figures --main-results results`."
+    captions = {1: caption_best_so_far, 2: caption_fraction_reached, 3: caption_model_quality, 4: caption_noise_bound,
+                5: caption_sensitivity, 6: caption_predicted_vs_measured}
+    blocks = [f"PNGs at 300 dpi in `{FIGURE_FOLDER.relative_to(ROOT).as_posix()}`, drawn by "
+              "`python -m src.main --figures` (src/figures.py); every number in a caption is read from the figure's "
+              "own CSV beside it or from the result CSVs. Each strategy has one colour in every figure."]
+    for number, name in FIGURES.items():
+        image = Path(os.path.relpath(FIGURE_FOLDER / f"{name}.png", OUT.parent)).as_posix()
+        blocks.append(f"![Fig {number}]({image})\n\n{captions[number]()}")
+    return "\n\n".join(blocks)
+
+
+figures_body = figures_section()
+
 text = f"""# Report
 
 {"**WARNING: UNTRACEABLE RESULTS.** " + ", ".join(untraceable) + " cannot be traced to a commit; see Traceability below." if untraceable else ""}
@@ -374,10 +566,13 @@ n_jobs timing table) are earlier one-off measurements and say so.
 ## Traceability
 
 A result is traceable when the run recorded its commit and nothing under src/, tests/,
-data/ or pyproject.toml differed from it. Runs refuse to start otherwise, unless
---allow-dirty is passed; this table records which results that applies to.
+data/, pyproject.toml or docs/specification.pdf differed from it. Runs refuse to start
+otherwise, unless --allow-dirty is passed; this table records which results that applies to.
+Each run also records the SHA-256 of the specification it implements (first 12 characters below).
 
-{table(["Result", "Traceable", "Code state", "Commit", "--allow-dirty"], trace_rows)}
+{table(["Result", "Traceable", "Code state", "Commit", "--allow-dirty", "Specification SHA-256"], trace_rows)}
+
+{specification_body}
 
 {reproducibility_body}## How to read the intervals
 
@@ -554,6 +749,10 @@ normalised-T50 units, not C^2.
 
 {sens_body}
 
+## Figures
+
+{figures_body}
+
 ## Runtime
 
 Machine: i7-9850H (6 cores, 12 threads), 128 GB RAM. BLAS is pinned to one thread per
@@ -577,6 +776,7 @@ Recorded wall times (from settings.json; "not recorded" for runs that predate re
 
     python -m src.main --out results --n-jobs 6
     python -m src.main --sensitivity all --main-results results --out results --n-jobs 6
+    python -m src.main --figures --main-results results
     python tools/build_report.py . . --compare-with results_untraceable
 
 A run with any other size is labelled a smoke run.

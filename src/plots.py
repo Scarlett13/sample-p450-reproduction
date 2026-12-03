@@ -3,6 +3,10 @@
 Every figure has one y-axis. Each strategy keeps one colour in every figure,
 assigned in a fixed order (validated categorical palette, slots 1-4), and is
 named by a legend and by a direct label at the line's end.
+
+The plot_report_* functions draw the six report figures (src/figures.py) at
+REPORT_DPI. The figures a run writes beside its CSVs keep their 150 dpi, so a
+rerun of a study still writes byte-identical files.
 """
 
 from __future__ import annotations
@@ -18,13 +22,20 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 from src.dataset import TARGET_PAPER, TARGET_SOFT  # noqa: E402
-from src.intervals import Band  # noqa: E402
+from src.intervals import Band, Interval  # noqa: E402
 
 STRATEGY_COLOURS = {"random": "#2a78d6", "ucb": "#eb6834", "ucb_positive": "#1baf7a", "expected_ucb": "#eda100"}
 MODEL_COLOURS = {"gp": "#2a78d6", "baseline": "#eb6834"}
 SPLIT_NAMES = {"buffered_grouped_cv": "buffered grouped 10-fold", "block_holdout": "block-holdout",
                "random_kfold": "random 10-fold, LEAKY BASELINE"}
 TEXT, MUTED, GRID = "#0b0b0b", "#52514e", "#e4e3df"
+REPORT_DPI = 300
+REPORT_METRICS = ("balanced_accuracy", "auroc", "pearson_r", "mae")
+METRIC_AXIS = {"balanced_accuracy": "balanced accuracy (0-1)", "auroc": "AUROC (0-1)",
+               "pearson_r": "Pearson r (-1 to 1)", "mae": "MAE of predicted T50 (°C)"}
+EXPERIMENTS_AXIS = "number of experiments (initial draw included)"
+CONFIG_NAMES = {"n_init_1": "N_init 1", "n_init_3": "N_init 3", "n_init_5": "N_init 5", "n_init_10": "N_init 10",
+                "n_init_15": "N_init 15", "compact24": "compact24", "matern": "Matérn"}
 
 
 def _style(axis: plt.Axes, xlabel: str, ylabel: str, title: str) -> None:
@@ -56,9 +67,10 @@ def _last_point(x: np.ndarray, y: np.ndarray) -> tuple[float, float] | None:
     return (float(x[present[-1]]), float(y[present[-1]])) if len(present) else None
 
 
-def _save(figure: plt.Figure, path: Path) -> None:
-    figure.tight_layout()
-    figure.savefig(Path(path), dpi=150)
+def _save(figure: plt.Figure, path: Path, dpi: int = 150, tight: bool = True) -> None:
+    if tight:
+        figure.tight_layout()
+    figure.savefig(Path(path), dpi=dpi)
     plt.close(figure)
 
 
@@ -142,3 +154,149 @@ def plot_model_quality(summary: pd.DataFrame, path: Path) -> None:
     figure.suptitle("Pooled out-of-fold metrics; bars = split-to-split variation, not a CI on accuracy",
                     color=MUTED, fontsize=9)
     _save(figure, path)
+
+
+# --- the six report figures (src/figures.py) ---------------------------------------
+
+def _target_lines(axis: plt.Axes) -> None:
+    for target, text in ((TARGET_PAPER, "paper target 61.88 °C"), (TARGET_SOFT, "soft target 58.80 °C")):
+        axis.axhline(target, color=MUTED, linewidth=1, linestyle="--", label="_target")
+        axis.annotate(text, (1, target), xytext=(2, 3), textcoords="offset points", fontsize=8, color=MUTED)
+
+
+def plot_report_best_so_far(bands: dict[str, Band], path: Path) -> None:
+    """Fig 1: the primary outcome, four strategies on one axis, both targets (spec 2.7)."""
+    figure, axis = plt.subplots(figsize=(7, 4.6))
+    ends = _draw_bands(axis, bands)
+    _target_lines(axis)
+    _style(axis, EXPERIMENTS_AXIS, "best active T50 so far (°C)",
+           f"Best active T50 so far\nmean; band = {_band_label(bands)}")
+    axis.set_xlim(1, 100)
+    _label_ends(axis, ends)
+    axis.legend(frameon=False, loc="lower right")
+    _save(figure, path, dpi=REPORT_DPI)
+
+
+def plot_report_fraction_reached(bands_by_target: dict[str, dict[str, Band]], path: Path) -> None:
+    """Fig 2: fraction of trials that have reached each target, one panel per target (spec 2.7)."""
+    figure, axes = plt.subplots(1, len(bands_by_target), figsize=(8.6, 4.2), sharey=True)
+    values = {"paper": TARGET_PAPER, "soft": TARGET_SOFT}
+    for axis, (target, bands) in zip(axes, bands_by_target.items()):
+        ends = _draw_bands(axis, bands)
+        _style(axis, "experiments (count)", "fraction of trials that reached it (0-1)" if axis is axes[0] else "",
+               f"{target} target, T50 >= {values[target]:.2f} °C")
+        axis.set_xlim(1, 100)
+        axis.set_ylim(0, 1.06)
+        _label_ends(axis, ends)
+    axes[0].legend(frameon=False, loc="upper left", fontsize=8)
+    figure.suptitle(f"Trials that have reached each target, initial draw included; band = {_band_label(bands)}",
+                    color=MUTED, fontsize=9, x=0.06, ha="left")
+    figure.subplots_adjust(left=0.08, right=0.87, bottom=0.13, top=0.84, wspace=0.42)
+    _save(figure, path, dpi=REPORT_DPI, tight=False)
+
+
+def plot_report_model_quality(summary: pd.DataFrame, path: Path) -> None:
+    """Fig 3: GP model quality under the three splits, one row per metric (spec 3.3, 4).
+
+    Buffered grouped and random 10-fold show the t-interval over seeds,
+    block-holdout the range over blocks. Random 10-fold is the leaky baseline:
+    hollow and grey, and named so on its axis label.
+    """
+    splits = ("buffered_grouped_cv", "block_holdout", "random_kfold")
+    names = {"buffered_grouped_cv": "buffered grouped 10-fold", "block_holdout": "block-holdout",
+             "random_kfold": "random 10-fold, LEAKY BASELINE"}
+    figure, axes = plt.subplots(len(REPORT_METRICS), 1, figsize=(7, 7.2))
+    for axis, metric in zip(axes, REPORT_METRICS):
+        rows = summary[summary["metric"] == metric].set_index("split").reindex(list(splits))
+        for y, split in enumerate(splits):
+            row = rows.loc[split]
+            leaky = split == "random_kfold"
+            axis.hlines(y, row["mean_lo"], row["mean_hi"], color=MUTED if leaky else TEXT, linewidth=2)
+            axis.plot(row["mean"], y, "o", markersize=8, color=MUTED if leaky else TEXT,
+                      markerfacecolor="white" if leaky else TEXT, label="_split")
+            axis.annotate(f"{row['mean']:.3f}", (row["mean_hi"], y), xytext=(6, 0), textcoords="offset points",
+                          va="center", fontsize=8, color=MUTED if leaky else TEXT)
+        what = {split: "95% t-interval over seeds" if rows.loc[split, "mean_interval"].startswith("t-interval")
+                else rows.loc[split, "mean_interval"] for split in splits}
+        axis.set_yticks(range(len(splits)), [f"{names[s]}\n({what[s]})" for s in splits], fontsize=8)
+        axis.set_ylim(len(splits) - 0.5, -0.5)
+        _style(axis, METRIC_AXIS[metric], "", "")
+        axis.margins(x=0.15)
+    axes[0].set_ylabel("split (interval)", color=MUTED)
+    axes[0].set_title("GP model quality, pooled out of fold\nmean and split-to-split variation, not a CI on accuracy",
+                      color=TEXT, loc="left")
+    _save(figure, path, dpi=REPORT_DPI)
+
+
+def plot_report_noise_bound(bands: dict[str, Band], path: Path, *, bin_width: int) -> None:
+    """Fig 4: at-bound fraction of regressor fits, binned in bin_width experiments (spec 2.3, RQ3)."""
+    figure, axis = plt.subplots(figsize=(7, 4.4))
+    ends = []
+    for name, band in bands.items():
+        centres = bin_width * np.arange(len(band.estimate)) + (bin_width + 1) / 2
+        colour = STRATEGY_COLOURS[name]
+        axis.fill_between(centres, band.lo, band.hi, color=colour, alpha=0.18, linewidth=0)
+        axis.plot(centres, band.estimate, "o-", color=colour, linewidth=2, markersize=6, label=name)
+        ends.append((centres[-1] + 2, float(band.estimate[-1]), name))
+    edges = bin_width * np.arange(len(next(iter(bands.values())).estimate))
+    axis.set_xticks(edges + (bin_width + 1) / 2, [f"{e + 1}-{e + bin_width}" for e in edges], fontsize=8)
+    _style(axis, f"number of experiments, binned in tens ({bin_width} per bin)",
+           "fraction of regressor fits at the noise lower bound (0-1)",
+           f"GP regressor fits with noise_level at its lower bound\nfits pooled per bin; band = {_band_label(bands)}")
+    axis.set_ylim(bottom=0)
+    _label_ends(axis, ends)
+    axis.legend(frameon=False)
+    _save(figure, path, dpi=REPORT_DPI)
+
+
+def plot_report_sensitivity(points: pd.DataFrame, path: Path, *, baseline: float) -> None:
+    """Fig 5: UCB mean AUC per sensitivity configuration against random (spec 3.6).
+
+    Each configuration's own random is a hollow marker; the dashed line is
+    random in the main study on the same seeds.
+    """
+    figure, axis = plt.subplots(figsize=(7, 4.4))
+    x = np.arange(len(points))
+    colour = STRATEGY_COLOURS["ucb"]
+    axis.vlines(x, points["ucb_lo"], points["ucb_hi"], color=colour, linewidth=2)
+    axis.plot(x, points["ucb_mean"], "o", color=colour, markersize=8, label="ucb")
+    axis.plot(x, points["random_mean"], "o", color=STRATEGY_COLOURS["random"], markerfacecolor="white",
+              markersize=7, label="random")
+    axis.axhline(baseline, color=STRATEGY_COLOURS["random"], linewidth=1, linestyle="--", label="_baseline")
+    axis.annotate(f"dashed: random, main study, same seeds: {baseline:.2f} °C", (-0.45, baseline),
+                  xytext=(0, -12), textcoords="offset points", ha="left", fontsize=8, color=MUTED)
+    names = list(points["config"])
+    if "compact24" in names and names.index("compact24") > 0:
+        axis.axvline(names.index("compact24") - 0.5, color=GRID, linewidth=1)
+    axis.set_xticks(x, [CONFIG_NAMES.get(name, name) for name in names])
+    axis.set_xlim(-0.5, len(points) - 0.5)
+    intervals = sorted(set(points["ucb_interval"]))
+    assert len(intervals) == 1, f"one figure, one interval type; got {intervals}"
+    _style(axis, "sensitivity configuration (200 trials each)", "mean area under the best-so-far curve (°C)",
+           f"UCB against random across the sensitivity configurations\nucb: mean, 95% {intervals[0]}; "
+           "hollow: that configuration's random")
+    axis.legend(frameon=False, loc="upper left")
+    _save(figure, path, dpi=REPORT_DPI)
+
+
+def plot_report_predicted_vs_measured(
+    measured: np.ndarray, predicted: np.ndarray, path: Path, *, r_seed: float, r_mean: float, r_interval: Interval,
+) -> None:
+    """Fig 6: predicted against measured T50, one fold assignment, pooled out of fold (spec 3.3)."""
+    figure, axis = plt.subplots(figsize=(5.2, 5.2))
+    low = float(np.floor(min(np.min(measured), np.min(predicted)))) - 1
+    high = float(np.ceil(max(np.max(measured), np.max(predicted)))) + 1
+    axis.plot([low, high], [low, high], color=MUTED, linewidth=1, linestyle="--", label="identity")
+    axis.plot(measured, predicted, "o", color=TEXT, alpha=0.55, markersize=4, markeredgewidth=0,
+              label="_sequence")
+    axis.set_xlim(low, high)
+    axis.set_ylim(low, high)
+    axis.set_aspect("equal")
+    axis.text(0.03, 0.97, f"Pearson r = {r_seed:.2f} (this fold assignment, n = {len(measured)})\n"
+              f"mean over seeds: r = {r_mean:.2f} [{r_interval.lo:.2f}, {r_interval.hi:.2f}]\n"
+              f"(95% {r_interval.label})", transform=axis.transAxes, va="top", fontsize=8, color=TEXT)
+    axis.annotate("identity (predicted = measured)", (high - 1.5, high - 1.5), xytext=(4, -22),
+                  textcoords="offset points", ha="right", fontsize=8, color=MUTED)
+    _style(axis, "measured T50 (°C)", "predicted T50 (°C)",
+           "GP regressor, buffered grouped 10-fold\nactive sequences only, pooled out of fold")
+    _save(figure, path, dpi=REPORT_DPI)

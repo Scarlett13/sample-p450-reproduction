@@ -9,6 +9,7 @@ n_jobs, so results are bit-identical for any value.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.metadata
 import json
 import logging
@@ -41,7 +42,9 @@ MAIN_STUDY, SMOKE_RUN = "main study", "SMOKE RUN, not a result"
 MODEL_QUALITY = "model-quality study, complete (seeds 0-9)"
 NOT_AVAILABLE = "not available"
 ROOT = Path(__file__).resolve().parent.parent
-RESULT_INPUTS = ("src", "tests", "data", "pyproject.toml")  # what a result depends on; docs/ and results/ do not
+SPECIFICATION = Path("docs") / "specification.pdf"  # the design the code implements (CLAUDE.md: the spec decides)
+# What a result depends on: code, data and the specification. The rest of docs/, and results/, do not.
+RESULT_INPUTS = ("src", "tests", "data", "pyproject.toml", SPECIFICATION.as_posix())
 LIBRARIES = ("numpy", "scipy", "scikit-learn", "pandas", "matplotlib", "joblib", "threadpoolctl")
 
 FLOAT_COLUMNS = ("t50", "best_t50", "median_sigma")
@@ -49,7 +52,7 @@ FLOAT_COLUMNS = ("t50", "best_t50", "median_sigma")
 logger = logging.getLogger("run")
 
 
-def _write(rows: list[dict], path: Path, label: str, columns: list[str] | None = None) -> None:
+def write_csv(rows: list[dict], path: Path, label: str, columns: list[str] | None = None) -> None:
     """One CSV; run_label says which study every row belongs to."""
     frame = pd.DataFrame(rows, columns=columns)
     frame.insert(0, "run_label", label)
@@ -111,11 +114,14 @@ class UntraceableRunError(RuntimeError):
 
 
 def provenance(root: Path = ROOT) -> dict:
-    """What produced the results: commit, code state, Python and library versions.
+    """What produced the results: commit, code state, specification, Python and library versions.
 
     code_state is "clean" when nothing under RESULT_INPUTS differs from the
     commit, "dirty: <paths>" when something does (untracked files included),
     and "untraceable: not a git checkout" when there is no commit to name.
+    The specification is in RESULT_INPUTS, and its SHA-256 is recorded too, so
+    a result names the design it implements as well as the code (decided by the
+    project owner on 2026-12-03; the spec itself is silent on provenance).
     """
     head = _git(root, "rev-parse", "HEAD")
     status = _git(root, "status", "--porcelain", "--untracked-files=all", "--", *RESULT_INPUTS)
@@ -131,7 +137,15 @@ def provenance(root: Path = ROOT) -> dict:
         dirty = [line[3:] for line in status]  # porcelain v1: two status letters, a space, the path
         state = "clean" if not dirty else "dirty: " + ", ".join(dirty)
     return {"commit": head[0] if head else NOT_AVAILABLE, "code_state": state, "dirty_paths": dirty,
+            "specification": specification_record(root),
             "python": platform.python_version(), "libraries": libraries, "platform": platform.platform()}
+
+
+def specification_record(root: Path = ROOT) -> dict:
+    """The specification's path and the SHA-256 of its bytes as they are on disk now."""
+    spec = root / SPECIFICATION
+    digest = hashlib.sha256(spec.read_bytes()).hexdigest() if spec.is_file() else NOT_AVAILABLE
+    return {"path": SPECIFICATION.as_posix(), "sha256": digest}
 
 
 def check_traceable(record: dict, *, allow_dirty: bool) -> None:
@@ -189,22 +203,22 @@ def _write_outcomes(by_strategy: dict[str, list[Trajectory]], out: Path, seed: i
     for name, ts in by_strategy.items():
         reference[name], contributing[name] = analyse.reference_curve(ts, seed=seed)
     everyone = {name: np.full(len(band.estimate), len(by_strategy[name])) for name, band in primary.items()}
-    _write(_curve_rows(by_strategy, primary, everyone, "primary: all trials, 39.2 C before the first active"),
+    write_csv(_curve_rows(by_strategy, primary, everyone, "primary: all trials, 39.2 C before the first active"),
            out / "primary_curve.csv", label)
-    _write(_curve_rows(by_strategy, reference, contributing,
+    write_csv(_curve_rows(by_strategy, reference, contributing,
                        "secondary, reference style: only trials that have found an active"),
            out / "reference_curve.csv", label)
-    _write([{"strategy": name, "target_name": target_name,
+    write_csv([{"strategy": name, "target_name": target_name,
              **flat_row(analyse.target_summary(ts, target, seed=seed))}
             for name, ts in by_strategy.items() for target_name, target in analyse.TARGETS.items()],
            out / "targets.csv", label)
-    _write([flat_row(row) for statistic in (analyse.AUC, analyse.FINAL_BEST)
+    write_csv([flat_row(row) for statistic in (analyse.AUC, analyse.FINAL_BEST)
             for row in analyse.strategy_means(by_strategy, statistic, seed=seed)], out / "strategy_means.csv", label)
     if len(by_strategy) > 1:
         for statistic, name in ((analyse.AUC, "paired_primary_auc"), (analyse.FINAL_BEST, "paired_secondary_final")):
-            _write([flat_row(r) for r in analyse.paired_comparisons(by_strategy, statistic, seed=seed)],
+            write_csv([flat_row(r) for r in analyse.paired_comparisons(by_strategy, statistic, seed=seed)],
                    out / f"{name}.csv", label)
-        _write([flat_row(r) for target in analyse.TARGETS.values()
+        write_csv([flat_row(r) for target in analyse.TARGETS.values()
                 for r in analyse.mcnemar_comparisons(by_strategy, target, seed=seed)],
                out / "paired_secondary_targets_mcnemar.csv", label)
     plots.plot_primary_curves(primary, reference, contributing, out / "primary_curve.png", label=label)
@@ -212,9 +226,9 @@ def _write_outcomes(by_strategy: dict[str, list[Trajectory]], out: Path, seed: i
 
 def _write_diagnostics(by_strategy: dict[str, list[Trajectory]], out: Path, seed: int, label: str) -> None:
     """Fallbacks, noise-bound fractions and predictive sigma (spec 2.3, 2.5)."""
-    _write([row for ts in by_strategy.values() for row in diagnostics.fallback_per_trial(ts)],
+    write_csv([row for ts in by_strategy.values() for row in diagnostics.fallback_per_trial(ts)],
            out / "fallbacks_per_trial.csv", label)
-    _write([{"strategy": name, **flat_row(e)} for name, ts in by_strategy.items()
+    write_csv([{"strategy": name, **flat_row(e)} for name, ts in by_strategy.items()
             for e in diagnostics.fallback_summary(ts, seed=seed)], out / "fallbacks.csv", label)
     summary, bound_rows, sigma_rows, regressor_bound, sigma_bands = [], [], [], {}, {}
     for name, ts in by_strategy.items():
@@ -235,9 +249,9 @@ def _write_diagnostics(by_strategy: dict[str, list[Trajectory]], out: Path, seed
         sigma_rows += [{"strategy": name, "round": r, "n_trials_with_regressor": int(n_trials[r]),
                         "median_sigma": sigma.estimate[r], **sigma.at(r).columns("median_sigma")}
                        for r in range(len(n_trials))]
-    _write(summary, out / "fit_summary.csv", label)
-    _write(bound_rows, out / "noise_bound_by_round.csv", label)
-    _write(sigma_rows, out / "sigma_by_round.csv", label)
+    write_csv(summary, out / "fit_summary.csv", label)
+    write_csv(bound_rows, out / "noise_bound_by_round.csv", label)
+    write_csv(sigma_rows, out / "sigma_by_round.csv", label)
     plots.plot_by_round(regressor_bound, out / "noise_lower_bound_by_round.png", label=label,
                         ylabel="fraction of regressor fits",
                         title="GP regressor fits with noise_level at its lower bound (within 1%)")
@@ -249,9 +263,9 @@ def _write_diagnostics(by_strategy: dict[str, list[Trajectory]], out: Path, seed
 def write_simulation_results(by_strategy: dict[str, list[Trajectory]], out: Path, seed: int, label: str) -> None:
     """Every CSV and figure of one simulation study."""
     out.mkdir(parents=True, exist_ok=True)
-    _write([row for ts in by_strategy.values() for t in ts for row in _trajectory_rows(t)],
+    write_csv([row for ts in by_strategy.values() for t in ts for row in _trajectory_rows(t)],
            out / "trajectories.csv", label)
-    _write([{"strategy": t.strategy, "seed": t.seed, **asdict(record)}
+    write_csv([{"strategy": t.strategy, "seed": t.seed, **asdict(record)}
             for ts in by_strategy.values() for t in ts for record in t.fits], out / "fits.csv", label,
            columns=["strategy", "seed", *diagnostics.FitRecord.__dataclass_fields__])
     _write_outcomes(by_strategy, out, seed, label)
@@ -274,13 +288,13 @@ def write_model_quality(study: StudySet, features: np.ndarray, out: Path) -> flo
         handle.write("\n".join(skipped) + "\n")
     summaries = []
     for table in (grouped, block_table, leaky):
-        _write(table.replicate_rows(), out / f"model_quality_{table.split}_by_replicate.csv", label)
+        write_csv(table.replicate_rows(), out / f"model_quality_{table.split}_by_replicate.csv", label)
         summary = [{**row, "values": " ".join(f"{x:.4g}" for x in row["values"])} for row in table.summary()]
-        _write(summary, out / f"model_quality_{table.split}.csv", label)
+        write_csv(summary, out / f"model_quality_{table.split}.csv", label)
         summaries += summary
-    _write(leaky_gap(leaky, grouped), out / "leaky_gap.csv", label)
+    write_csv(leaky_gap(leaky, grouped), out / "leaky_gap.csv", label)
     fits = pd.DataFrame([fit for table in (grouped, block_table, leaky) for fit in table.fits])
-    _write(fits.to_dict("records"), out / "model_quality_fits.csv", label)
+    write_csv(fits.to_dict("records"), out / "model_quality_fits.csv", label)
     counts = fits.groupby(["model_set", "model"]).agg(
         n_fits=("fold", "size"), n_noise_at_lower_bound=("noise_at_lower_bound", "sum"),
         convergence_warnings=("convergence_warnings", "sum")).reset_index()
@@ -342,8 +356,8 @@ def run_sensitivity(
     write_simulation_results(by_strategy, folder, seed, label)
     written = time.perf_counter()
     comparison = sensitivity.compare(read_trajectories(main_dir), by_strategy, seed=seed)
-    _write([flat_row(row) for row in comparison.ranking], folder / "ranking.csv", label)
-    _write([{**flat_row(pair), "ranking_moved": comparison.ranking_moved} for pair in comparison.pairs],
+    write_csv([flat_row(row) for row in comparison.ranking], folder / "ranking.csv", label)
+    write_csv([{**flat_row(pair), "ranking_moved": comparison.ranking_moved} for pair in comparison.pairs],
            folder / "pair_changes.csv", label)
     text = sensitivity.comparison_text(comparison, label)
     with open(folder / "comparison.txt", "w", encoding="utf-8", newline="\n") as handle:

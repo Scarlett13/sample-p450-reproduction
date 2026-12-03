@@ -11,6 +11,7 @@ from sklearn.exceptions import ConvergenceWarning
 from src import models
 from src.dataset import load_study_set
 from src.diagnostics import (
+    binned_fraction,
     BOUND_TOLERANCE,
     NOISE_LOWER_BOUND_MESSAGE,
     FitLog,
@@ -26,6 +27,7 @@ from src.diagnostics import (
     summary_line,
 )
 from src.features import encode
+from src.intervals import bootstrap_ratio_band
 from src.models import (
     AllActiveClassifier, Fallback, RoundModels, convergence_warnings, fit_classifier, fit_regressor,
     fitted_kernel_params,
@@ -308,3 +310,20 @@ def test_fallbacks_are_also_recorded_per_trial() -> None:
     assert [r["rounds_before_first_active"] for r in rows] == [2, 0, None, 4]
     assert [r["NO_ACTIVE_YET_rounds"] for r in rows] == [2, 0, 3, 0]
     assert rows[0]["EMPTY_POSITIVE_SET_rounds"] == 1
+
+
+# --- Fig 4: the at-bound fraction binned in tens of experiments ---
+
+def test_binned_fraction_pools_hits_and_fits_within_each_bin() -> None:
+    hits = np.array([[1, 0, 0, 0, 1, 1], [0, 0, 1, 0, 0, 0]], dtype=float)
+    fits = np.array([[1, 1, 1, 1, 1, 1], [0, 1, 1, 1, 1, 1]], dtype=float)
+    band = binned_fraction(hits, fits, width=3, seed=0)
+    assert np.allclose(band.estimate, [2 / 5, 2 / 6])  # bin 1: hits 1+0+0+0+0, fits 3+2; bin 2: 2 of 6
+    assert band.label == "bootstrap over trials"
+    whole_rows = bootstrap_ratio_band(np.array([[1, 2], [1, 0]]), np.array([[3, 3], [2, 3]]), seed=0, unit="trials")
+    assert np.array_equal(band.lo, whole_rows.lo) and np.array_equal(band.hi, whole_rows.hi), "whole trials resampled"
+
+
+def test_binned_fraction_needs_whole_bins() -> None:
+    with pytest.raises(ValueError, match="whole bins"):
+        binned_fraction(np.zeros((2, 7)), np.ones((2, 7)), width=3, seed=0)

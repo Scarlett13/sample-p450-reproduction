@@ -12,22 +12,29 @@ too unless --skip-model-quality is given. The work is done by src/run.py.
 runs the reduced-trial sensitivity checks (spec 3.6) and compares each with a
 finished main study. Strategies, seeds and N_init are then fixed by the spec.
 
+    python -m src.main --figures --main-results results
+
+draws the six report figures from a finished main study and its sensitivity
+runs into results/figures (src/figures.py), with the main study's bootstrap seed.
+
 Every run's settings.json records its start and end time, the wall time of each
 phase, the commit, the code state (clean, or the dirty paths) and the library
-versions. A run refuses to start when src/, tests/, data/ or pyproject.toml
-differ from the commit, unless --allow-dirty is given; it is then recorded and
+versions. A run refuses to start when src/, tests/, data/, pyproject.toml or
+docs/specification.pdf differ from the commit, unless --allow-dirty is given; it is then recorded and
 reported as untraceable.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
 import time
 from pathlib import Path
 
 from src import diagnostics
+from src import figures
 from src import run
 from src.acquisition import STRATEGIES
 from src.dataset import load_study_set
@@ -61,10 +68,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--sensitivity", nargs="+", choices=["all", *CONFIGS], default=None,
                         help="run these reduced-trial checks instead of the main study (spec 3.6)")
     parser.add_argument("--allow-dirty", action="store_true",
-                        help="run although src/, tests/, data/ or pyproject.toml differ from the commit; "
+                        help="run although src/, tests/, data/, pyproject.toml or the spec differ from the commit; "
                              "the result is then recorded and reported as untraceable")
     parser.add_argument("--main-results", type=Path, default=Path("results"),
                         help="folder of the finished main study the sensitivity runs compare with")
+    parser.add_argument("--figures", action="store_true",
+                        help="draw the six report figures from --main-results into its figures/ folder")
     return parser
 
 
@@ -72,6 +81,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse argv; a sensitivity run may not override what spec 3.6 fixes."""
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.figures and args.sensitivity is not None:
+        parser.error("--figures draws from finished runs; it cannot be combined with --sensitivity")
     if args.sensitivity is None:
         args.trials = MAIN_TRIALS if args.trials is None else args.trials
         return args
@@ -92,8 +103,14 @@ def main(argv: list[str] | None = None) -> int:
     except run.UntraceableRunError as refusal:
         print(refusal, file=sys.stderr)
         return 2
-    args.out.mkdir(parents=True, exist_ok=True)
     study = load_study_set(DATA_DIR)
+    if args.figures:
+        main_settings = json.loads((args.main_results / "settings.json").read_text(encoding="utf-8"))
+        figures.write_figures(args.main_results, study, encode(study.blocks, study.polymorphic_positions,
+                                                               study.alignment),
+                              seed=main_settings["bootstrap_seed"], record=record, allow_dirty=args.allow_dirty)
+        return 0
+    args.out.mkdir(parents=True, exist_ok=True)
     if args.sensitivity is not None:
         for name in args.sensitivity:
             run.run_sensitivity(study, CONFIGS[name], args.main_results, args.out, trials=args.trials,

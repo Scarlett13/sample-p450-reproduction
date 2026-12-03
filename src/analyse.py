@@ -127,6 +127,22 @@ def target_summary(
     )
 
 
+def fraction_reached_by_experiment(best_t50: np.ndarray, target: float) -> Band:
+    """Per experiment, the fraction of trials whose best active T50 so far is >= target (Wilson, spec 2.7, 4).
+
+    best_t50 is (trials x experiments) and nan before a trial's first active,
+    which counts as not reached. At the last experiment this is the
+    fraction_reached of target_summary: a trial reaches the target the first
+    time it measures a T50 >= target, and the best so far never falls.
+    """
+    best = np.asarray(best_t50, dtype=np.float64)
+    reached = np.nan_to_num(best, nan=-np.inf) >= target
+    n_trials = reached.shape[0]
+    intervals = [wilson_interval(int(column.sum()), n_trials, unit="trials") for column in reached.T]
+    return Band(reached.mean(axis=0), np.array([i.lo for i in intervals]), np.array([i.hi for i in intervals]),
+                "trials", "Wilson")
+
+
 # --- per-trial statistics -------------------------------------------------------
 
 def area_under_curve(trajectory: Trajectory) -> float:

@@ -153,6 +153,23 @@ def noise_lower_bound_by_round(
     return band, fits.sum(axis=0).astype(np.int64)
 
 
+def binned_fraction(
+    hits: np.ndarray, fits: np.ndarray, *, width: int, seed: int, n_resamples: int = N_RESAMPLES,
+) -> Band:
+    """At-bound fraction per bin of width rounds: hits and fits are summed within each trial's bin first.
+
+    hits and fits are (trials x rounds). Whole trials are resampled, never
+    fits, because the fits of one trial are not independent (spec 2.3, 4).
+    """
+    hits, fits = np.asarray(hits, dtype=np.float64), np.asarray(fits, dtype=np.float64)
+    n_trials, n_rounds = hits.shape
+    if n_rounds % width:
+        raise ValueError(f"{n_rounds} rounds do not split into whole bins of {width}")
+    per_bin = (n_trials, n_rounds // width, width)
+    return bootstrap_ratio_band(hits.reshape(per_bin).sum(axis=2), fits.reshape(per_bin).sum(axis=2),
+                                seed=seed, unit="trials", n_resamples=n_resamples)
+
+
 def median_sigma_by_round(trajectories, *, seed: int, n_resamples: int = N_RESAMPLES) -> tuple[Band, np.ndarray]:
     """Per round: median over trials of each trial's median candidate sigma, and n trials."""
     stacked = np.vstack([t.median_sigma for t in trajectories])

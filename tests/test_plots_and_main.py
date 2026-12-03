@@ -1,5 +1,6 @@
 """Tests for src/plots.py and the CLI in src/main.py."""
 
+import hashlib
 import importlib.metadata
 import json
 import platform
@@ -226,7 +227,8 @@ def test_provenance_names_the_commit_the_dirty_paths_and_the_libraries() -> None
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
     assert record["commit"] == head and len(head) == 40
     status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "--", "src", "tests", "data",
-                             "pyproject.toml"], cwd=ROOT, capture_output=True, text=True).stdout.splitlines()
+                             "pyproject.toml", "docs/specification.pdf"],
+                            cwd=ROOT, capture_output=True, text=True).stdout.splitlines()
     assert record["dirty_paths"] == [line[3:] for line in status]
     assert record["code_state"] == ("clean" if not status else "dirty: " + ", ".join(record["dirty_paths"]))
     assert record["python"] == platform.python_version()
@@ -236,8 +238,36 @@ def test_provenance_names_the_commit_the_dirty_paths_and_the_libraries() -> None
         assert version == importlib.metadata.version(name)
 
 
-def test_the_dirty_scope_is_code_and_data_only() -> None:
-    assert run.RESULT_INPUTS == ("src", "tests", "data", "pyproject.toml")
+def test_the_dirty_scope_is_code_data_and_the_specification() -> None:
+    assert run.RESULT_INPUTS == ("src", "tests", "data", "pyproject.toml", "docs/specification.pdf")
+
+
+def test_provenance_records_the_sha256_of_the_specification() -> None:
+    record = run.provenance()
+    expected = hashlib.sha256((ROOT / "docs" / "specification.pdf").read_bytes()).hexdigest()
+    assert record["specification"] == {"path": "docs/specification.pdf", "sha256": expected}
+
+
+def _git_in(folder: Path, *arguments: str) -> None:
+    subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", *arguments],
+                   cwd=folder, check=True, capture_output=True)
+
+
+def test_a_changed_specification_makes_the_tree_dirty(tmp_path: Path) -> None:
+    """The design a run implements is part of what a result depends on."""
+    spec = tmp_path / "docs" / "specification.pdf"
+    spec.parent.mkdir()
+    spec.write_bytes(b"%PDF committed")
+    _git_in(tmp_path, "init", "-q")
+    _git_in(tmp_path, "add", "-A")
+    _git_in(tmp_path, "commit", "-q", "-m", "spec")
+    clean = run.provenance(tmp_path)
+    assert clean["code_state"] == "clean"
+    assert clean["specification"]["sha256"] == hashlib.sha256(b"%PDF committed").hexdigest()
+    spec.write_bytes(b"%PDF replaced")
+    dirty = run.provenance(tmp_path)
+    assert dirty["code_state"] == "dirty: docs/specification.pdf"
+    assert dirty["specification"]["sha256"] == hashlib.sha256(b"%PDF replaced").hexdigest()
 
 
 def test_provenance_outside_a_git_checkout_is_untraceable(tmp_path: Path) -> None:
@@ -245,6 +275,7 @@ def test_provenance_outside_a_git_checkout_is_untraceable(tmp_path: Path) -> Non
     assert record["commit"] == "not available" and record["dirty_paths"] == "not available"
     assert record["code_state"] == "untraceable: not a git checkout"
     assert record["python"] == platform.python_version()
+    assert record["specification"] == {"path": "docs/specification.pdf", "sha256": "not available"}
 
 
 def _record(code_state: str, dirty: list[str] | str) -> dict:

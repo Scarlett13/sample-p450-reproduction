@@ -316,3 +316,17 @@ def test_small_holdout_skip_is_logged(study, features, caplog) -> None:
     with caplog.at_level(logging.WARNING):
         evaluate_block_holdout(features, study, models=("baseline",))
     assert any("block 3 parent 2" in r.getMessage() and "2 test rows" in r.getMessage() for r in caplog.records)
+
+
+# --- Fig 6: predicted against measured T50, one fold assignment, pooled out of fold ---
+
+def test_out_of_fold_t50_is_the_regressor_half_of_the_stored_seed_metrics(study, features) -> None:
+    """The figure's predictions are the ones behind the model-quality table, not a refit that differs."""
+    rows, measured, predicted = model_quality.out_of_fold_t50(features, study, seed=0, model="gp")
+    assert len(rows) == 187 and np.array_equal(rows, np.flatnonzero(study.active))
+    assert np.array_equal(measured, study.t50[study.active])
+    assert not np.isnan(predicted).any()
+    table = evaluate_cv(features, study, "buffered_grouped_cv", seeds=(0,), models=("gp",))
+    stored = table.rows[0].metrics
+    assert regression_metrics(measured, predicted) == {key: stored[key] for key in ("mae", "rmse", "pearson_r",
+                                                                                     "spearman_rho")}

@@ -249,6 +249,22 @@ def evaluate_cv(
     return MetricTable(split, tuple(rows), tuple(fits))
 
 
+def out_of_fold_t50(
+    features: np.ndarray, study: StudySet, *, seed: int, model: str = "gp",
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Rows, measured and predicted T50 of the active sequences, from one buffered grouped 10-fold assignment.
+
+    The same folds and fits as that seed's row of evaluate_cv, so its
+    regression metrics are the stored ones (spec 2.1a, 3.3). Only active rows
+    have a measured T50, so only they are returned.
+    """
+    folds = [(f.train_idx, f.test_idx) for f in buffered_grouped_cv(study.blocks, seed=seed)]
+    _, t50_pred = pooled_predictions(features, study.active, study.t50, folds, model,
+                                     split="buffered_grouped_cv", replicate=f"seed {seed}")
+    rows = np.flatnonzero(study.active)
+    return rows, study.t50[rows], t50_pred[rows]
+
+
 def _usable_holdouts(study: StudySet) -> tuple[dict[int, list], list[str]]:
     """Holdouts with at least 20 test rows and 5 actives, per block; and why the others were skipped.
 

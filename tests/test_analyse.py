@@ -29,6 +29,7 @@ from src.analyse import (
     target_summary,
 )
 from src.dataset import T50_MIN, TARGET_PAPER, TARGET_SOFT
+from src.intervals import wilson_interval
 from src.models import Fallback
 from src.simulate import Trajectory
 
@@ -331,3 +332,22 @@ def test_four_strategies_give_exactly_the_six_pairs() -> None:
         ("random", "ucb"), ("random", "ucb_positive"), ("random", "expected_ucb"),
         ("ucb", "ucb_positive"), ("ucb", "expected_ucb"), ("ucb_positive", "expected_ucb"),
     ]
+
+
+# --- Fig 2: fraction of trials that have reached a target, per experiment ---
+
+def test_fraction_reached_counts_a_trial_from_the_experiment_it_reaches_the_target() -> None:
+    nan = np.nan
+    best = np.array([[nan, 50.0, 60.0, 62.0],   # reaches 61.88 at experiment 4
+                     [nan, nan, nan, nan],       # never finds an active: never reaches
+                     [62.0, 62.0, 62.0, 62.0]])  # reaches at experiment 1
+    band = analyse.fraction_reached_by_experiment(best, TARGET_PAPER)
+    assert np.allclose(band.estimate, [1 / 3, 1 / 3, 1 / 3, 2 / 3])
+    assert band.label == "Wilson over trials"
+    expected = wilson_interval(2, 3, unit="trials")
+    assert (band.lo[3], band.hi[3]) == (expected.lo, expected.hi)
+
+
+def test_fraction_reached_compares_with_greater_or_equal() -> None:
+    band = analyse.fraction_reached_by_experiment(np.array([[TARGET_SOFT], [TARGET_SOFT - 1e-9]]), TARGET_SOFT)
+    assert band.estimate[0] == 0.5
