@@ -294,9 +294,8 @@ def plot_report_predicted_vs_measured(
     axis.set_aspect("equal")
     axis.text(0.03, 0.97, f"Pearson r = {r_seed:.2f} (this fold assignment, n = {len(measured)})\n"
               f"mean over seeds: r = {r_mean:.2f} [{r_interval.lo:.2f}, {r_interval.hi:.2f}]\n"
-              f"(95% {r_interval.label})", transform=axis.transAxes, va="top", fontsize=8, color=TEXT)
-    axis.annotate("identity (predicted = measured)", (high - 1.5, high - 1.5), xytext=(4, -22),
-                  textcoords="offset points", ha="right", fontsize=8, color=MUTED)
+              f"(95% {r_interval.label})\ndashed: identity, predicted = measured", transform=axis.transAxes,
+              va="top", fontsize=8, color=TEXT)
     _style(axis, "measured T50 (°C)", "predicted T50 (°C)",
            "GP regressor, buffered grouped 10-fold\nactive sequences only, pooled out of fold")
     _save(figure, path, dpi=REPORT_DPI)
