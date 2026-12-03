@@ -25,7 +25,7 @@ Each run also records the SHA-256 of the specification it implements (first 12 c
 | sensitivity n_init_5 | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False | not recorded |
 | sensitivity n_init_10 | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False | not recorded |
 | sensitivity n_init_15 | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False | not recorded |
-| report figures | traceable | clean | 5180dd949dfbae2b498a073a0ea0c8c59e0e8bcd | False | f6f994f20873 |
+| report figures | traceable | clean | 9742a6a52c50419623827a4c3eb36d07eaa4ed50 | False | f6f994f20873 |
 
 The specification with SHA-256 `f6f994f20873da1cadca966569053eafb44e9178e30bf084caaac6f4c598bff1` governed 1 of 9 results. It is the `docs/specification.pdf` in this checkout.
 
@@ -502,7 +502,7 @@ PNGs at 300 dpi in `results/figures`, drawn by `python -m src.main --figures` (s
 
 ![Fig 3](../results/figures/fig3_model_quality.png)
 
-**Fig 3.** GP model quality under the three splits, pooled out of fold, one row per metric. Buffered grouped and random 10-fold show the mean over 10 fold-assignment seeds with its 95% t-interval, block-holdout the mean with its range over 8 blocks; both are split-to-split variation, not a confidence interval on accuracy. Random 10-fold, drawn hollow, is the leaky baseline, a contrast only. Buffered grouped / block-holdout / random: balanced accuracy 0.805 / 0.721 / 0.823, AUROC 0.884 / 0.802 / 0.895, Pearson r 0.796 / 0.575 / 0.806, MAE 2.171 / 3.390 / 2.085 °C.
+**Fig 3.** GP model quality under the three splits, pooled out of fold, one panel per metric, splits labelled buffered grouped, block-holdout and random (leaky). Buffered grouped and random 10-fold show the mean over 10 fold-assignment seeds with its 95% t-interval, block-holdout the mean with its range over 8 blocks; both are split-to-split variation, not a confidence interval on accuracy. Random 10-fold, drawn hollow, is the leaky baseline, a contrast only. Buffered grouped / block-holdout / random: balanced accuracy 0.805 / 0.721 / 0.823, AUROC 0.884 / 0.802 / 0.895, Pearson r 0.796 / 0.575 / 0.806, MAE 2.171 / 3.390 / 2.085 °C.
 
 ![Fig 4](../results/figures/fig4_noise_bound_binned.png)
 
