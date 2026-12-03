@@ -1,4 +1,4 @@
-"""Tests for src/figures.py (the six report figures) and their drawing in src/plots.py.
+"""Tests for src/figures.py (the six report figures) and their drawing in src/report_plots.py.
 
 The end-to-end tests read the shared small results folder (tests/conftest.py),
 whose figures were written by `python -m src.main --figures`. Every number a
@@ -20,6 +20,7 @@ import pytest
 from src import figures
 from src import main
 from src import plots
+from src import report_plots
 from src import run
 from src.analyse import T50_FLOOR
 from src.dataset import load_study_set
@@ -136,7 +137,7 @@ def test_figures_are_not_a_sensitivity_run() -> None:
 def drawn(monkeypatch) -> list[plt.Figure]:
     """Every figure a plot function saves, kept open for inspection."""
     kept: list[plt.Figure] = []
-    monkeypatch.setattr(plots, "_save", lambda figure, path, **options: kept.append(figure))
+    monkeypatch.setattr(plots, "save_figure", lambda figure, path, **options: kept.append(figure))
     yield kept
     for figure in kept:
         plt.close(figure)
@@ -160,7 +161,7 @@ def assert_report_axes(figure: plt.Figure, panels: int) -> None:
 
 
 def test_fig1_draws_four_strategies_in_their_colours_and_both_targets(drawn) -> None:
-    plots.plot_report_best_so_far({s: band(50 + k) for k, s in enumerate(STRATEGIES)}, Path("f.png"))
+    report_plots.plot_report_best_so_far({s: band(50 + k) for k, s in enumerate(STRATEGIES)}, Path("f.png"))
     figure = drawn[0]
     assert strategy_colours(figure) == plots.STRATEGY_COLOURS
     levels = {round(line.get_ydata()[0], 2) for line in figure.axes[0].get_lines() if line.get_label() == "_target"}
@@ -171,7 +172,7 @@ def test_fig1_draws_four_strategies_in_their_colours_and_both_targets(drawn) -> 
 
 def test_fig2_has_one_panel_per_target(drawn) -> None:
     bands = {target: {s: band(0.5, method="Wilson") for s in STRATEGIES} for target in ("paper", "soft")}
-    plots.plot_report_fraction_reached(bands, Path("f.png"))
+    report_plots.plot_report_fraction_reached(bands, Path("f.png"))
     figure = drawn[0]
     assert strategy_colours(figure) == plots.STRATEGY_COLOURS
     assert_report_axes(figure, 2)
@@ -180,16 +181,16 @@ def test_fig2_has_one_panel_per_target(drawn) -> None:
 def fig3_rows() -> pd.DataFrame:
     return pd.DataFrame([{"split": split, "metric": metric, "mean": 0.8, "mean_lo": 0.7, "mean_hi": 0.9,
                           "mean_interval": "range over blocks" if split == "block_holdout" else "t-interval over seeds"}
-                         for split in plots.FIG3_SPLIT_LABELS for metric in plots.REPORT_METRICS])
+                         for split in report_plots.FIG3_SPLIT_LABELS for metric in report_plots.REPORT_METRICS])
 
 
 def test_fig3_split_labels_are_the_names_the_report_uses() -> None:
-    assert plots.FIG3_SPLIT_LABELS == {"buffered_grouped_cv": "buffered grouped", "block_holdout": "block-holdout",
+    assert report_plots.FIG3_SPLIT_LABELS == {"buffered_grouped_cv": "buffered grouped", "block_holdout": "block-holdout",
                                        "random_kfold": "random (leaky)"}
 
 
 def test_fig3_is_a_two_by_two_grid_drawn_at_the_report_column_width(drawn) -> None:
-    plots.plot_report_model_quality(fig3_rows(), Path("f.png"))
+    report_plots.plot_report_model_quality(fig3_rows(), Path("f.png"))
     figure = drawn[0]
     assert figure.get_size_inches()[0] == pytest.approx(3.3), "drawn at the width it is printed, so 8 pt stays 8 pt"
     assert len(figure.axes) == 4, "one y-axis per panel: no twin axes"
@@ -200,21 +201,21 @@ def test_fig3_is_a_two_by_two_grid_drawn_at_the_report_column_width(drawn) -> No
         assert "(" in axis.get_xlabel() and axis.get_xlabel().endswith(")"), f"unit missing: {axis.get_xlabel()!r}"
         shown = [tick.get_text() for tick in axis.get_yticklabels() if tick.get_visible()]
         if round(axis.get_position().x0, 3) == columns[0]:
-            assert shown == list(plots.FIG3_SPLIT_LABELS.values()), "split names on the left column"
+            assert shown == list(report_plots.FIG3_SPLIT_LABELS.values()), "split names on the left column"
         else:
             assert shown == [], "the right column shares the left column's split names"
     assert "°C" in figure.axes[3].get_xlabel(), "MAE is in degrees"
 
 
 def test_fig3_draws_random_10_fold_hollow_as_the_leaky_baseline(drawn) -> None:
-    plots.plot_report_model_quality(fig3_rows(), Path("f.png"))
+    report_plots.plot_report_model_quality(fig3_rows(), Path("f.png"))
     for axis in drawn[0].axes:
         faces = [line.get_markerfacecolor() for line in axis.get_lines() if line.get_label() == "_split"]
         assert faces[2] == "white" and "white" not in faces[:2], "only random 10-fold is hollow"
 
 
 def test_fig4_draws_the_three_model_strategies_binned(drawn) -> None:
-    plots.plot_report_noise_bound({s: band(0.3, n=10) for s in STRATEGIES[1:]}, Path("f.png"), bin_width=10)
+    report_plots.plot_report_noise_bound({s: band(0.3, n=10) for s in STRATEGIES[1:]}, Path("f.png"), bin_width=10)
     figure = drawn[0]
     assert strategy_colours(figure) == {s: plots.STRATEGY_COLOURS[s] for s in STRATEGIES[1:]}
     assert_report_axes(figure, 1)
@@ -224,7 +225,7 @@ def test_fig5_draws_ucb_in_its_colour_and_random_as_reference(drawn) -> None:
     points = pd.DataFrame({"config": ["n_init_1", "matern"], "ucb_mean": [56.0, 61.0], "ucb_lo": [55.5, 60.5],
                            "ucb_hi": [56.5, 61.5], "ucb_interval": "bootstrap over trials",
                            "random_mean": [58.7, 58.7]})
-    plots.plot_report_sensitivity(points, Path("f.png"), baseline=58.71)
+    report_plots.plot_report_sensitivity(points, Path("f.png"), baseline=58.71)
     figure = drawn[0]
     assert strategy_colours(figure) == {s: plots.STRATEGY_COLOURS[s] for s in ("random", "ucb")}
     baseline = [line for line in figure.axes[0].get_lines() if line.get_label() == "_baseline"]
@@ -235,7 +236,7 @@ def test_fig5_draws_ucb_in_its_colour_and_random_as_reference(drawn) -> None:
 
 def test_fig6_draws_the_identity_line_and_names_r(drawn) -> None:
     measured = np.linspace(40, 64, 20)
-    plots.plot_report_predicted_vs_measured(measured, measured + 1, Path("f.png"), r_seed=0.79,
+    report_plots.plot_report_predicted_vs_measured(measured, measured + 1, Path("f.png"), r_seed=0.79,
                                             r_mean=0.80, r_interval=Interval(0.79, 0.81, "seeds", "t-interval"))
     figure = drawn[0]
     assert_report_axes(figure, 1)
@@ -248,7 +249,7 @@ def test_fig6_draws_the_identity_line_and_names_r(drawn) -> None:
 
 @pytest.fixture
 def laid_out(monkeypatch, tmp_path: Path) -> list[plt.Figure]:
-    """Every figure a plot function saves, laid out by the real _save and kept open."""
+    """Every figure a plot function saves, laid out by the real save_figure and kept open."""
     kept: list[plt.Figure] = []
     close = plt.close  # the real one: the patched close only keeps the figure
     monkeypatch.setattr(plots.plt, "close", lambda figure=None: kept.append(figure))
@@ -266,37 +267,37 @@ def draw_realistic(number: int, path: Path) -> None:
     """Each figure on synthetic data shaped like the main study's."""
     levels = dict(zip(STRATEGIES, (58.9, 56.0, 61.9, 61.9)))
     if number == 1:
-        plots.plot_report_best_so_far({s: rising(52.0, top) for s, top in levels.items()}, path)
+        report_plots.plot_report_best_so_far({s: rising(52.0, top) for s, top in levels.items()}, path)
     elif number == 2:
         ends = {"paper": (0.46, 0.68, 1.0, 1.0), "soft": (0.89, 0.76, 1.0, 1.0)}
-        plots.plot_report_fraction_reached({t: {s: rising(0.0, e, method="Wilson") for s, e in zip(STRATEGIES, end)}
+        report_plots.plot_report_fraction_reached({t: {s: rising(0.0, e, method="Wilson") for s, e in zip(STRATEGIES, end)}
                                             for t, end in ends.items()}, path)
     elif number == 3:
-        plots.plot_report_model_quality(fig3_rows(), path)
+        report_plots.plot_report_model_quality(fig3_rows(), path)
     elif number == 4:
-        plots.plot_report_noise_bound({s: rising(0.2, 0.6, n=10) for s in STRATEGIES[1:]}, path, bin_width=10)
+        report_plots.plot_report_noise_bound({s: rising(0.2, 0.6, n=10) for s in STRATEGIES[1:]}, path, bin_width=10)
     elif number == 5:
-        names = list(plots.CONFIG_NAMES)
+        names = list(report_plots.CONFIG_NAMES)
         points = pd.DataFrame({"config": names, "ucb_mean": np.linspace(56.0, 60.0, len(names)),
                                "ucb_lo": np.linspace(55.5, 59.5, len(names)), "ucb_hi": np.linspace(56.5, 60.5, len(names)),
                                "ucb_interval": "bootstrap over trials", "random_mean": 58.7})
-        plots.plot_report_sensitivity(points, path, baseline=58.71)
+        report_plots.plot_report_sensitivity(points, path, baseline=58.71)
     else:
         measured = np.linspace(39.2, 64.4, 187)
-        plots.plot_report_predicted_vs_measured(measured, measured + np.sin(measured) * 3, path, r_seed=0.79,
+        report_plots.plot_report_predicted_vs_measured(measured, measured + np.sin(measured) * 3, path, r_seed=0.79,
                                                 r_mean=0.80, r_interval=Interval(0.79, 0.80, "seeds", "t-interval"))
 
 
 def test_the_placed_widths_are_the_word_drafts() -> None:
-    assert plots.REPORT_WIDTHS == {1: 4.5, 2: 4.5, 3: 3.3, 4: 4.5, 5: 4.5, 6: 3.0}
-    assert set(plots.REPORT_WIDTHS) == set(figures.FIGURES)
+    assert report_plots.REPORT_WIDTHS == {1: 4.5, 2: 4.5, 3: 3.3, 4: 4.5, 5: 4.5, 6: 3.0}
+    assert set(report_plots.REPORT_WIDTHS) == set(figures.FIGURES)
 
 
 @pytest.mark.parametrize("number", sorted(figures.FIGURES))
 def test_each_figure_is_drawn_at_its_placed_width_with_its_text_whole(laid_out, tmp_path: Path, number: int) -> None:
     draw_realistic(number, tmp_path / "f.png")
     figure = laid_out[0]
-    assert figure.get_size_inches()[0] == pytest.approx(plots.REPORT_WIDTHS[number]), "drawn at the placed width"
+    assert figure.get_size_inches()[0] == pytest.approx(report_plots.REPORT_WIDTHS[number]), "drawn at the placed width"
     layout = measure(figure)
     assert layout.smallest_pt >= 8, f"Fig {number}: text at {layout.smallest_pt} pt prints under 8 pt"
     assert layout.overlaps == [], f"Fig {number}: overlapping text {layout.overlaps}"

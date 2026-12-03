@@ -22,7 +22,7 @@ import pandas as pd
 import pytest
 
 from src import figures
-from src import plots
+from src import report_plots
 from src import run
 
 REPO = Path(__file__).resolve().parent.parent
@@ -218,7 +218,7 @@ def test_each_figure_has_an_image_and_a_one_line_caption(root: Path) -> None:
     found = captions(text)
     assert sorted(found) == [1, 2, 3, 4, 5, 6]
     for number, name in figures.FIGURES.items():
-        css_px = round(plots.REPORT_WIDTHS[number] * 96)  # shown at the width it is drawn, so text is nominal size
+        css_px = round(report_plots.REPORT_WIDTHS[number] * 96)  # shown at the width it is drawn, so text is nominal size
         assert f'<img src="results/{RUN}/figures/{name}.png" alt="Fig {number}" width="{css_px}">' in text, name
 
 

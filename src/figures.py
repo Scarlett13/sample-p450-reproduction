@@ -5,7 +5,7 @@
 reads results/ (the main study) and results/sensitivity/ and writes
 results/figures/: one PNG per figure at 300 dpi, a CSV of every number a
 figure shows that is not already in a result CSV, and settings.json with the
-commit that drew them. Drawing is src/plots.py; the statistics are the ones of
+commit that drew them. Drawing is src/report_plots.py; the statistics are the ones of
 src/analyse.py, src/diagnostics.py and src/model_quality.py.
 
 Where a figure recomputes a number a run already stored, the two are asserted
@@ -23,7 +23,7 @@ from threadpoolctl import threadpool_limits
 
 from src import analyse
 from src import diagnostics
-from src import plots
+from src import report_plots
 from src import run
 from src.dataset import StudySet
 from src.intervals import Band, bootstrap_mean, t_interval
@@ -166,35 +166,35 @@ def write_figures(results: Path, study: StudySet, features: np.ndarray, *, seed:
     out = results / "figures"
     out.mkdir(parents=True, exist_ok=True)
     label = f"report figures from {results.as_posix()}"
-    settings = {"seed": seed, "source": results.as_posix(), "dpi": plots.REPORT_DPI, "bin_width": BIN_WIDTH,
+    settings = {"seed": seed, "source": results.as_posix(), "dpi": report_plots.REPORT_DPI, "bin_width": BIN_WIDTH,
                 "fig6_fold_seed": FIG6_FOLD_SEED, "figures": {str(k): v for k, v in FIGURES.items()}}
     started_at, start = run.now(), time.perf_counter()
     run.write_settings(out, label, settings, started_at=started_at, record=record, allow_dirty=allow_dirty)
     budget = int(_csv(results, "primary_curve")["experiment"].max())
     trajectories = _csv(results, "trajectories", usecols=["strategy", "seed", "round", "chosen", "best_t50"])
 
-    plots.plot_report_best_so_far(fig1_bands(results), out / f"{FIGURES[1]}.png")
+    report_plots.plot_report_best_so_far(fig1_bands(results), out / f"{FIGURES[1]}.png")
     rows, bands = fig2_rows(trajectories, _csv(results, "targets"))
     run.write_csv(rows, out / f"{FIGURES[2]}.csv", label)
-    plots.plot_report_fraction_reached(bands, out / f"{FIGURES[2]}.png")
+    report_plots.plot_report_fraction_reached(bands, out / f"{FIGURES[2]}.png")
     quality = pd.concat([_csv(results, f"model_quality_{split}")
                          for split in ("buffered_grouped_cv", "block_holdout", "random_kfold")])
-    plots.plot_report_model_quality(quality[quality.model == "gp"], out / f"{FIGURES[3]}.png")
+    report_plots.plot_report_model_quality(quality[quality.model == "gp"], out / f"{FIGURES[3]}.png")
     seeds = {s: np.sort(trajectories.loc[trajectories.strategy == s, "seed"].unique()) for s in MODEL_STRATEGIES}
     fits = _csv(results, "fits", usecols=["strategy", "seed", "round_number", "model", "noise_at_lower_bound"])
     rows, bands = fig4_rows(fits, seeds, budget, seed=seed)
     run.write_csv(rows, out / f"{FIGURES[4]}.csv", label)
-    plots.plot_report_noise_bound(bands, out / f"{FIGURES[4]}.png", bin_width=BIN_WIDTH)
+    report_plots.plot_report_noise_bound(bands, out / f"{FIGURES[4]}.png", bin_width=BIN_WIDTH)
     rows = fig5_rows(results, trajectories, seed=seed)
     run.write_csv(rows, out / f"{FIGURES[5]}.csv", label)
     if rows:
         points = pd.DataFrame(rows)
         baseline = points["baseline_random_mean"].unique()
         assert len(baseline) == 1, f"every sensitivity run uses the same seeds, so one baseline; got {baseline}"
-        plots.plot_report_sensitivity(points, out / f"{FIGURES[5]}.png", baseline=float(baseline[0]))
+        report_plots.plot_report_sensitivity(points, out / f"{FIGURES[5]}.png", baseline=float(baseline[0]))
     rows, scatter = fig6_rows(results, study, features)
     run.write_csv(rows, out / f"{FIGURES[6]}.csv", label)
-    plots.plot_report_predicted_vs_measured(scatter["measured"], scatter["predicted"], out / f"{FIGURES[6]}.png",
+    report_plots.plot_report_predicted_vs_measured(scatter["measured"], scatter["predicted"], out / f"{FIGURES[6]}.png",
                                             r_seed=scatter["r_seed"], r_mean=scatter["r_mean"],
                                             r_interval=scatter["r_interval"])
     run.write_settings(out, label, settings, started_at=started_at, record=record, allow_dirty=allow_dirty,

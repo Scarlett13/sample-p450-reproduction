@@ -36,7 +36,7 @@ from src.intervals import bootstrap_ratio_band  # noqa: E402
 from src.run import NOT_AVAILABLE, SPECIFICATION  # noqa: E402
 from src.dataset import N_SEQUENCES  # noqa: E402
 from src.figures import FIGURES, SENSITIVITY_ORDER as FIGURE_ORDER  # noqa: E402
-from src.plots import FIG3_SPLIT_LABELS, REPORT_DPI  # noqa: E402
+from src.report_plots import FIG3_SPLIT_LABELS, REPORT_DPI  # noqa: E402
 read = lambda name: pd.read_csv(RES / f"{name}.csv", low_memory=False)
 settings = json.loads((RES / "settings.json").read_text(encoding="utf-8"))
 N, LABEL = settings["trials"], settings["label"]

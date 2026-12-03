@@ -55,7 +55,7 @@ def test_primary_curve_figure_is_written(tmp_path: Path) -> None:
 def test_primary_figure_has_a_labelled_secondary_panel_with_n_and_units(tmp_path: Path, monkeypatch) -> None:
     """Spec 2.7: the reference-style curve is a clearly labelled secondary panel, with n per experiment."""
     figures = []
-    monkeypatch.setattr(plots, "_save", lambda figure, path: figures.append(figure))
+    monkeypatch.setattr(plots, "save_figure", lambda figure, path: figures.append(figure))
     bands = {name: _band(np.linspace(40, 60, 10)) for name in STRATEGIES}
     plots.plot_primary_curves(bands, bands, {name: np.arange(10) for name in STRATEGIES}, tmp_path / "x.png",
                               label="REDUCED")
@@ -90,7 +90,7 @@ def test_model_quality_figure_is_written(tmp_path: Path) -> None:
 
 def test_model_quality_figure_marks_the_leaky_baseline_and_the_units(tmp_path: Path, monkeypatch) -> None:
     figures = []
-    monkeypatch.setattr(plots, "_save", lambda figure, path: figures.append(figure))
+    monkeypatch.setattr(plots, "save_figure", lambda figure, path: figures.append(figure))
     rows = [{"split": split, "model": model, "metric": "auroc", "mean": 0.7, "mean_lo": 0.6, "mean_hi": 0.8,
              "mean_interval": unit}
             for split, unit in (("buffered_grouped_cv", "t-interval over seeds"), ("block_holdout", "range over blocks"),
