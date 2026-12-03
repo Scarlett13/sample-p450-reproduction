@@ -25,7 +25,7 @@ Each run also records the SHA-256 of the specification it implements (first 12 c
 | sensitivity n_init_5 | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False | not recorded |
 | sensitivity n_init_10 | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False | not recorded |
 | sensitivity n_init_15 | traceable | clean | 7f11c74d8318a138eb27d58514c756562ab2271b | False | not recorded |
-| report figures | traceable | clean | b99bc62082c3f79a3d43daddbe1b1f11d5213a65 | False | f6f994f20873 |
+| report figures | traceable | clean | 80dcc4011eedcdad6ea77a5efcbd8c0fc7bef20b | False | f6f994f20873 |
 
 The specification with SHA-256 `f6f994f20873da1cadca966569053eafb44e9178e30bf084caaac6f4c598bff1` governed 1 of 9 results. It is the `docs/specification.pdf` in this checkout.
 
