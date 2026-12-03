@@ -1,2 +1,6 @@
 * text=auto eol=lf
 data/** -text
+# Report figure data: always text, stored and checked out with LF. pandas writes
+# os.linesep, so a Windows run writes CRLF and a Linux/macOS run writes LF; git
+# normalises both to the same blob, and git diff shows only changed values.
+results/figures/*.csv text eol=lf
