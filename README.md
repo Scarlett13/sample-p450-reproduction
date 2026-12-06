@@ -191,8 +191,11 @@ src/
   intervals.py      bootstrap, Wilson, t and Welch; every interval carries
                     its method and its resampling unit
   sensitivity.py    sensitivity configurations and the restricted-seed baseline
-  plots.py          matplotlib figures
-  figures.py        the report figures
+  plots.py          the figures a run writes, and the shared colours and
+                    drawing helpers
+  figures.py        assembles the report figures from the result CSVs and
+                    records the commit they were drawn at
+  report_plots.py   draws the six report figures at their placed widths
   run.py            runs the trials, aggregates, writes the CSVs
   main.py           CLI only: argument parsing and dispatch
 tests/    the six leakage tests plus unit tests per module
